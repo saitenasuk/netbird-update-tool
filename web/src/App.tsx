@@ -196,7 +196,15 @@ export default function App() {
   }, [isDesktop]);
 
   const loadAll = useCallback(
-    async (refreshUpstream = false) => {
+    async (refreshUpstream = false, opts?: { onLocalReady?: () => void }) => {
+      let localReadyFired = false;
+      const fireLocalReady = () => {
+        if (!localReadyFired) {
+          localReadyFired = true;
+          opts?.onLocalReady?.();
+        }
+      };
+
       try {
         const [nodesRes, keysRes, jobsRes, cachedRes] = await Promise.all([
           api.listNodes(),
@@ -229,6 +237,9 @@ export default function App() {
           prev && validIds.has(prev) ? prev : nextNodes[0]?.id || null
         );
 
+        // Unblock initial boot/login immediately from local disk data
+        fireLocalReady();
+
         const running = nextJobs.find((j) => j.status === "running");
         if (running) {
           if (activeJobId !== running.id) {
@@ -257,6 +268,7 @@ export default function App() {
         if (nextNodes.length > 0) startProbeStream(nextNodes);
         await upPromise;
       } catch (err) {
+        fireLocalReady();
         const msg = err instanceof Error ? err.message : String(err);
         if (msg !== "登录已过期，请重新登录") toast.error(msg);
       }
@@ -275,16 +287,20 @@ export default function App() {
         setAppVersion(st.version || "");
         if (!st.auth_enabled || st.authenticated) {
           setAuthenticated(true);
-          await loadAll(false);
+          void loadAll(false, {
+            onLocalReady: () => {
+              if (alive) setBooted(true);
+            },
+          });
         } else {
           setAuthenticated(false);
+          setBooted(true);
         }
       } catch (err) {
         if (!alive) return;
         setAuthenticated(false);
+        setBooted(true);
         toast.error(err instanceof Error ? err.message : String(err));
-      } finally {
-        if (alive) setBooted(true);
       }
     })();
     return () => {
@@ -701,8 +717,10 @@ export default function App() {
           <LoginView
             version={appVersion}
             onSuccess={async () => {
+              await new Promise<void>((resolve) => {
+                void loadAll(false, { onLocalReady: resolve });
+              });
               setAuthenticated(true);
-              await loadAll(false);
             }}
           />
         ) : (
