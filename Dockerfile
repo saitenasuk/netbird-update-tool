@@ -1,5 +1,12 @@
 FROM gcr.io/go-containerregistry/crane:latest AS crane
 
+FROM node:22-alpine AS frontend
+WORKDIR /build/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -26,6 +33,7 @@ COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY app /app/app
+COPY --from=frontend /build/app/static /app/app/static
 
 RUN mkdir -p /data/keys /data/jobs /data/cache/deb /data/cache/images \
     && chown -R 1000:1000 /data /app

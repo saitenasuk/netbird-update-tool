@@ -1,0 +1,355 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+
+  --bg-light: #f4f6fa;
+  --surface-light: #ffffff;
+  --surface-sub-light: #f8fafc;
+  --surface-elevated-light: #ffffff;
+  --terminal-light: #0f172a;
+  --terminal-fg-light: #e2e8f0;
+  --border-light: #dce3ee;
+  --border-subtle-light: #e8edf5;
+  --text-light: #0f172a;
+  --text-muted-light: #475569;
+  --placeholder-light: #64748b;
+  --brand-light: #2563eb;
+  --brand-hover-light: #1d4ed8;
+  --brand-text-light: #1d4ed8;
+  --brand-fg-light: #ffffff;
+  --brand-soft-light: #eff6ff;
+  --ok-light: #047857;
+  --ok-soft-light: #ecfdf5;
+  --ok-border-light: #a7f3d0;
+  --warn-light: #b45309;
+  --warn-soft-light: #fffbeb;
+  --warn-border-light: #fde68a;
+  --danger-light: #be123c;
+  --danger-soft-light: #fff1f2;
+  --danger-border-light: #fecdd3;
+  --info-light: #1d4ed8;
+  --info-soft-light: #eff6ff;
+  --info-border-light: #bfdbfe;
+  --scrollbar-thumb-light: #94a3b8;
+  --scrollbar-track-light: #f1f5f9;
+
+  --bg-dark: #0b0e14;
+  --surface-dark: #111620;
+  --surface-sub-dark: #161c28;
+  --surface-elevated-dark: #1c2434;
+  --terminal-dark: #080b10;
+  --terminal-fg-dark: #e2e8f0;
+  --border-dark: #253044;
+  --border-subtle-dark: #1b2230;
+  --text-dark: #e6ecf5;
+  --text-muted-dark: #94a3b8;
+  --placeholder-dark: #8494aa;
+  --brand-dark: #2563eb;
+  --brand-hover-dark: #3b82f6;
+  --brand-text-dark: #60a5fa;
+  --brand-fg-dark: #ffffff;
+  --brand-soft-dark: #162440;
+  --ok-dark: #34d399;
+  --ok-soft-dark: #0e2620;
+  --ok-border-dark: #1b4d3e;
+  --warn-dark: #fbbf24;
+  --warn-soft-dark: #2a200d;
+  --warn-border-dark: #543d14;
+  --danger-dark: #f87171;
+  --danger-soft-dark: #2c1419;
+  --danger-border-dark: #5c222d;
+  --info-dark: #60a5fa;
+  --info-soft-dark: #14223b;
+  --info-border-dark: #243f6b;
+  --scrollbar-thumb-dark: #475569;
+  --scrollbar-track-dark: #111620;
+
+  --bg: var(--bg-light);
+  --surface: var(--surface-light);
+  --surface-sub: var(--surface-sub-light);
+  --surface-elevated: var(--surface-elevated-light);
+  --terminal: var(--terminal-light);
+  --terminal-fg: var(--terminal-fg-light);
+  --border: var(--border-light);
+  --border-subtle: var(--border-subtle-light);
+  --text: var(--text-light);
+  --text-muted: var(--text-muted-light);
+  --placeholder: var(--placeholder-light);
+  --brand: var(--brand-light);
+  --brand-hover: var(--brand-hover-light);
+  --brand-text: var(--brand-text-light);
+  --brand-fg: var(--brand-fg-light);
+  --brand-soft: var(--brand-soft-light);
+  --ok: var(--ok-light);
+  --ok-soft: var(--ok-soft-light);
+  --ok-border: var(--ok-border-light);
+  --warn: var(--warn-light);
+  --warn-soft: var(--warn-soft-light);
+  --warn-border: var(--warn-border-light);
+  --danger: var(--danger-light);
+  --danger-soft: var(--danger-soft-light);
+  --danger-border: var(--danger-border-light);
+  --info: var(--info-light);
+  --info-soft: var(--info-soft-light);
+  --info-border: var(--info-border-light);
+  --scrollbar-thumb: var(--scrollbar-thumb-light);
+  --scrollbar-track: var(--scrollbar-track-light);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: var(--bg-dark);
+    --surface: var(--surface-dark);
+    --surface-sub: var(--surface-sub-dark);
+    --surface-elevated: var(--surface-elevated-dark);
+    --terminal: var(--terminal-dark);
+    --terminal-fg: var(--terminal-fg-dark);
+    --border: var(--border-dark);
+    --border-subtle: var(--border-subtle-dark);
+    --text: var(--text-dark);
+    --text-muted: var(--text-muted-dark);
+    --placeholder: var(--placeholder-dark);
+    --brand: var(--brand-dark);
+    --brand-hover: var(--brand-hover-dark);
+    --brand-text: var(--brand-text-dark);
+    --brand-fg: var(--brand-fg-dark);
+    --brand-soft: var(--brand-soft-dark);
+    --ok: var(--ok-dark);
+    --ok-soft: var(--ok-soft-dark);
+    --ok-border: var(--ok-border-dark);
+    --warn: var(--warn-dark);
+    --warn-soft: var(--warn-soft-dark);
+    --warn-border: var(--warn-border-dark);
+    --danger: var(--danger-dark);
+    --danger-soft: var(--danger-soft-dark);
+    --danger-border: var(--danger-border-dark);
+    --info: var(--info-dark);
+    --info-soft: var(--info-soft-dark);
+    --info-border: var(--info-border-dark);
+    --scrollbar-thumb: var(--scrollbar-thumb-dark);
+    --scrollbar-track: var(--scrollbar-track-dark);
+  }
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: var(--bg-dark);
+  --surface: var(--surface-dark);
+  --surface-sub: var(--surface-sub-dark);
+  --surface-elevated: var(--surface-elevated-dark);
+  --terminal: var(--terminal-dark);
+  --terminal-fg: var(--terminal-fg-dark);
+  --border: var(--border-dark);
+  --border-subtle: var(--border-subtle-dark);
+  --text: var(--text-dark);
+  --text-muted: var(--text-muted-dark);
+  --placeholder: var(--placeholder-dark);
+  --brand: var(--brand-dark);
+  --brand-hover: var(--brand-hover-dark);
+  --brand-text: var(--brand-text-dark);
+  --brand-fg: var(--brand-fg-dark);
+  --brand-soft: var(--brand-soft-dark);
+  --ok: var(--ok-dark);
+  --ok-soft: var(--ok-soft-dark);
+  --ok-border: var(--ok-border-dark);
+  --warn: var(--warn-dark);
+  --warn-soft: var(--warn-soft-dark);
+  --warn-border: var(--warn-border-dark);
+  --danger: var(--danger-dark);
+  --danger-soft: var(--danger-soft-dark);
+  --danger-border: var(--danger-border-dark);
+  --info: var(--info-dark);
+  --info-soft: var(--info-soft-dark);
+  --info-border: var(--info-border-dark);
+  --scrollbar-thumb: var(--scrollbar-thumb-dark);
+  --scrollbar-track: var(--scrollbar-track-dark);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-sub: var(--surface-sub);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-terminal: var(--terminal);
+  --color-terminal-fg: var(--terminal-fg);
+  --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-placeholder: var(--placeholder);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-text: var(--brand-text);
+  --color-brand-fg: var(--brand-fg);
+  --color-brand-soft: var(--brand-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-ok-border: var(--ok-border);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-border: var(--warn-border);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-border: var(--danger-border);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-info-border: var(--info-border);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    caret-color: var(--brand);
+    accent-color: var(--brand);
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--brand) 28%, transparent);
+    color: var(--text);
+  }
+
+  /* Scrollbar theming (keeps default accessible width) */
+  * {
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  @supports not (scrollbar-color: auto) {
+    *::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+    *::-webkit-scrollbar-thumb {
+      background-color: var(--scrollbar-thumb);
+      border-radius: 9999px;
+      border: 2px solid var(--scrollbar-track);
+    }
+    *::-webkit-scrollbar-track {
+      background-color: var(--scrollbar-track);
+    }
+  }
+
+  /* ONLY target explicit readonly attribute, NEVER :read-only (which matches checkboxes/radios!) */
+  input[readonly],
+  textarea[readonly] {
+    background-color: var(--surface-sub);
+    color: var(--text-muted);
+    cursor: not-allowed;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--placeholder);
+    opacity: 1;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):user-invalid,
+  textarea:user-invalid,
+  select:user-invalid {
+    border-color: var(--danger);
+  }
+
+  button:not(:disabled),
+  a[href],
+  summary {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  [role="button"]:focus-visible,
+  [role="tab"]:focus-visible,
+  [role="checkbox"]:focus-visible,
+  [role="switch"]:focus-visible,
+  [role="menuitem"]:focus-visible,
+  [role="separator"]:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: -2px;
+  }
+
+  @media (max-width: 768px) {
+    input[type="text"],
+    input[type="password"],
+    input[type="number"],
+    input[type="search"],
+    select,
+    textarea {
+      font-size: 16px;
+    }
+  }
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Terminal surface explicitly locked dark for consistent ANSI-like readability */
+.nb-terminal {
+  color-scheme: dark;
+  background-color: var(--terminal);
+  color: var(--terminal-fg);
+  scrollbar-color: #475569 #080b10;
+}
+
+.nb-log-ts {
+  color: #7c8ca3;
+  user-select: none;
+  margin-right: 0.5rem;
+}
+
+.nb-log-stage {
+  color: #7dd3fc;
+  font-weight: 600;
+}
+
+.nb-log-ok {
+  color: #6ee7b7;
+}
+
+.nb-log-warn {
+  color: #fcd34d;
+}
+
+.nb-log-err {
+  color: #fca5a5;
+  font-weight: 500;
+}
+
+.nb-log-stderr {
+  color: #cbd5e1;
+}
+
+/* Radix Collapsible smooth intrinsic animation where supported */
+@media (prefers-reduced-motion: no-preference) {
+  .collapsible-chevron {
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  [data-state="open"] > .collapsible-chevron,
+  [data-state="open"] .collapsible-chevron {
+    transform: rotate(90deg);
+  }
+}
+[data-state="open"] > .collapsible-chevron,
+[data-state="open"] .collapsible-chevron {
+  transform: rotate(90deg);
+}

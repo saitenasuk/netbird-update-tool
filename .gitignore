@@ -10,3 +10,6 @@ nodes.yaml
 .env
 .DS_Store
 tmp/
+web/node_modules/
+app/static/*
+!app/static/.gitkeep
