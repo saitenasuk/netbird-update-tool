@@ -62,185 +62,267 @@
     </div>
   </main>
 
-  <!-- 主控制台视图 -->
+  <!-- IDE 工作台主视图 -->
   <div id="app-view" class="app-shell" hidden>
-    <a href="#main-content" class="skip-link">跳至主内容</a>
+    <a href="#host-list-pane" class="skip-link">跳至主机列表</a>
 
+    <!-- Row 1: 紧凑顶栏 -->
     <header class="topbar">
       <div class="topbar-inner">
-        <div class="brand-row">
-          <svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true">
-            <rect width="32" height="32" rx="8" fill="currentColor" fill-opacity="0.14"/>
-            <path d="M16 6l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10v-6l8-4z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
-            <path d="M12.5 16l2.4 2.4 4.8-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          <div class="brand-meta">
+        <div class="topbar-left">
+          <button
+            type="button"
+            id="btn-toggle-sidebar"
+            class="btn btn-sm btn-ghost btn-icon-only sidebar-toggle"
+            aria-expanded="true"
+            aria-controls="workbench-sidebar"
+            aria-label="收起或展开导航边栏"
+            title="切换导航边栏"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="2" y="2.5" width="12" height="11" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>
+              <path d="M5.7 2.5v11" fill="none" stroke="currentColor" stroke-width="1.4"/>
+            </svg>
+          </button>
+
+          <div class="brand-row">
+            <svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true">
+              <rect width="32" height="32" rx="8" fill="currentColor" fill-opacity="0.14"/>
+              <path d="M16 6l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10v-6l8-4z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+              <path d="M12.5 16l2.4 2.4 4.8-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
             <h1 class="app-title">NetBird 更新台</h1>
-            <div class="upstream-strip" id="upstream-strip">
-              <a class="badge-link" id="rel-netbird" href="https://github.com/netbirdio/netbird/releases" target="_blank" rel="noopener noreferrer">
-                NetBird <strong id="rel-netbird-ver">—</strong>
-              </a>
-              <a class="badge-link" id="rel-dashboard" href="https://github.com/netbirdio/dashboard/releases" target="_blank" rel="noopener noreferrer">
-                Dashboard <strong id="rel-dashboard-ver">—</strong>
-              </a>
-              <span class="muted small tabular" id="upstream-time"></span>
-            </div>
+          </div>
+
+          <div class="upstream-strip" id="upstream-strip">
+            <a class="badge-link" id="rel-netbird" href="https://github.com/netbirdio/netbird/releases" target="_blank" rel="noopener noreferrer">
+              NetBird <strong id="rel-netbird-ver">—</strong>
+            </a>
+            <a class="badge-link" id="rel-dashboard" href="https://github.com/netbirdio/dashboard/releases" target="_blank" rel="noopener noreferrer">
+              Dashboard <strong id="rel-dashboard-ver">—</strong>
+            </a>
+            <span class="muted small tabular upstream-time" id="upstream-time"></span>
+            <span id="probe-progress" class="probe-pill" hidden>
+              <span class="probe-dot" aria-hidden="true"></span>
+              <span id="probe-progress-text" class="tabular">探测中</span>
+            </span>
           </div>
         </div>
 
         <div class="topbar-actions" role="toolbar" aria-label="全局操作">
-          <button type="button" class="btn btn-ghost" id="btn-refresh">刷新检测</button>
-          <button type="button" class="btn btn-ghost" id="btn-keys">SSH 密钥</button>
-          <button type="button" class="btn btn-secondary-neutral" id="btn-add-node">添加节点</button>
-          <button type="button" class="btn btn-ghost" id="btn-logout" hidden>退出</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="btn-refresh">刷新检测</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="btn-keys">SSH 密钥</button>
+          <button type="button" class="btn btn-sm btn-secondary-neutral" id="btn-add-node">添加节点</button>
+          <button type="button" class="btn btn-sm btn-secondary-neutral" id="btn-upgrade-all">一键编排升级</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="btn-logout" hidden>退出</button>
         </div>
       </div>
     </header>
 
-    <main id="main-content" class="container">
-      <!-- 紧凑健康与编排指挥条 -->
-      <section id="command-bar" class="command-bar" data-state="probing" aria-label="全网健康与编排概览">
-        <div class="command-primary">
-          <span class="cmd-indicator" id="cmd-icon" aria-hidden="true"></span>
-          <div class="cmd-copy">
-            <strong class="cmd-headline" id="cmd-headline">正在检测全网节点状态…</strong>
-            <span class="cmd-detail muted small" id="cmd-detail">对比官方 Releases、镜像摘要与 APT 源</span>
+    <!-- Row 2: 三栏工作台（桌面 ≥1024px 锁定视口各自局部滚动） -->
+    <main id="main-content" class="workbench">
+      <!-- 左侧导航与状态栏 -->
+      <aside id="workbench-sidebar" class="wb-sidebar" aria-label="视图与状态导航">
+        <div class="sidebar-scroll">
+          <div id="fleet-status-box" class="fleet-status" data-state="probing">
+            <div class="fleet-status-head">
+              <span class="fleet-icon" id="fleet-icon" aria-hidden="true"></span>
+              <strong id="fleet-headline">正在检测…</strong>
+            </div>
+            <p class="fleet-detail" id="fleet-detail">正在同步缓存与官方源</p>
+            <button type="button" class="btn btn-sm btn-secondary-neutral fleet-jump" id="fleet-jump-btn" hidden></button>
           </div>
-          <button type="button" class="btn btn-sm btn-ghost cmd-jump" id="cmd-jump-btn" hidden></button>
-        </div>
 
-        <div class="command-metrics" role="group" aria-label="状态跳转">
-          <button type="button" class="metric-btn" id="metric-control" data-tone="neutral">
-            <span class="metric-label">控制中心</span>
-            <strong class="metric-val tabular" id="stat-control">—</strong>
-          </button>
-          <button type="button" class="metric-btn" id="metric-clients" data-tone="neutral">
-            <span class="metric-label">客户端</span>
-            <strong class="metric-val tabular" id="stat-clients">—</strong>
-          </button>
-          <button type="button" class="metric-btn" id="metric-updates" data-tone="neutral">
-            <span class="metric-label">待更新</span>
-            <strong class="metric-val tabular" id="stat-updates">—</strong>
-          </button>
-          <button type="button" class="metric-btn" id="metric-job" data-tone="neutral">
-            <span class="metric-label">任务</span>
-            <strong class="metric-val" id="stat-job">空闲</strong>
-          </button>
-        </div>
+          <div class="nav-group">
+            <div class="nav-group-label">视图</div>
+            <div class="nav-list" role="group" aria-label="按角色筛选">
+              <button type="button" class="nav-item is-active" data-nav-view="all" aria-pressed="true">
+                <span>全部主机</span>
+                <span class="nav-count tabular" id="nav-cnt-all">0</span>
+              </button>
+              <button type="button" class="nav-item" data-nav-view="control" aria-pressed="false">
+                <span>控制中心</span>
+                <span class="nav-count tabular" id="nav-cnt-control">0</span>
+              </button>
+              <button type="button" class="nav-item" data-nav-view="client" aria-pressed="false">
+                <span>客户端节点</span>
+                <span class="nav-count tabular" id="nav-cnt-client">0</span>
+              </button>
+            </div>
+          </div>
 
-        <div class="command-cta">
-          <button type="button" class="btn btn-secondary-neutral" id="btn-upgrade-all">一键编排升级</button>
-        </div>
-      </section>
+          <div class="nav-group">
+            <div class="nav-group-label">状态</div>
+            <div class="nav-list" role="group" aria-label="按健康状态筛选">
+              <button type="button" class="nav-item is-active" data-nav-status="all" aria-pressed="true">
+                <span>全部状态</span>
+                <span class="nav-count tabular" id="nav-cnt-status-all">0</span>
+              </button>
+              <button type="button" class="nav-item" data-nav-status="update" aria-pressed="false">
+                <span class="nav-label-dot"><span class="mini-dot dot-warn" aria-hidden="true"></span>待更新</span>
+                <span class="nav-count tabular" id="nav-cnt-update">0</span>
+              </button>
+              <button type="button" class="nav-item" data-nav-status="error" aria-pressed="false">
+                <span class="nav-label-dot"><span class="mini-dot dot-danger" aria-hidden="true"></span>异常</span>
+                <span class="nav-count tabular" id="nav-cnt-error">0</span>
+              </button>
+              <button type="button" class="nav-item" data-nav-status="healthy" aria-pressed="false">
+                <span class="nav-label-dot"><span class="mini-dot dot-ok" aria-hidden="true"></span>健康最新</span>
+                <span class="nav-count tabular" id="nav-cnt-healthy">0</span>
+              </button>
+            </div>
+          </div>
 
-      <!-- 控制中心区块 -->
-      <section id="sec-control" class="section" aria-labelledby="sec-control-title">
-        <div class="section-head">
-          <div>
-            <h2 id="sec-control-title">控制中心</h2>
-            <p class="muted small">传统 4 容器架构 · 防版本撕裂校验 · 无变更零备份并自动清理过期归档</p>
+          <div class="nav-group nav-jobs-group">
+            <div class="nav-group-head">
+              <span class="nav-group-label">最近任务</span>
+              <button type="button" class="link-btn" id="sidebar-open-dock">打开终端</button>
+            </div>
+            <ul id="sidebar-jobs" class="sidebar-jobs-list">
+              <li class="muted small sidebar-empty">暂无任务</li>
+            </ul>
           </div>
         </div>
-        <div id="control-nodes-root" class="control-list">
-          <div class="empty-card muted">正在加载控制中心节点…</div>
-        </div>
-      </section>
+      </aside>
 
-      <!-- 客户端节点表格 -->
-      <section id="sec-clients" class="section" aria-labelledby="sec-clients-title">
-        <div class="section-head">
-          <div>
-            <h2 id="sec-clients-title">客户端节点</h2>
-            <p class="muted small">国内节点由控制器拉取官方 .deb 校验后离线推送（免装代理）；海外节点走单源 APT 直连</p>
-          </div>
-          <div class="section-actions">
-            <button type="button" class="btn btn-sm btn-primary" id="btn-upgrade-selected" hidden>升级已选</button>
-            <button type="button" class="btn btn-sm btn-secondary-neutral" id="btn-upgrade-all-clients">升级全部客户端</button>
-          </div>
-        </div>
-
-        <div class="clients-toolbar">
-          <div class="filter-group" role="group" aria-label="客户端状态筛选">
-            <button type="button" class="filter-chip is-active" data-client-filter="all" aria-pressed="true">
-              全部 <span class="chip-count tabular" id="cnt-filter-all">0</span>
-            </button>
-            <button type="button" class="filter-chip" data-client-filter="update" aria-pressed="false">
-              待更新 <span class="chip-count tabular" id="cnt-filter-update">0</span>
-            </button>
-            <button type="button" class="filter-chip" data-client-filter="error" aria-pressed="false">
-              异常 <span class="chip-count tabular" id="cnt-filter-error">0</span>
-            </button>
-          </div>
+      <!-- 中间主机清单（独立滚动） -->
+      <section id="host-list-pane" class="wb-list-pane" aria-label="纳管主机列表">
+        <div class="pane-header">
           <div class="search-wrap">
             <svg class="search-icon" viewBox="0 0 16 16" aria-hidden="true">
               <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
               <path d="M10.5 10.5L14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
             </svg>
-            <input id="client-search" type="search" class="search-input" placeholder="筛选节点名 / IP / 备注（/）" aria-label="筛选客户端节点">
+            <input id="host-search" type="search" class="search-input" placeholder="搜索主机名 / IP / 备注（/）" aria-label="搜索主机节点">
+          </div>
+
+          <!-- 窄屏(<1024px)替代侧边栏的紧凑筛选条 -->
+          <div class="mobile-filter-bar" role="group" aria-label="状态筛选">
+            <button type="button" class="filter-chip is-active" data-mob-filter="all" aria-pressed="true">全部 <span class="chip-count tabular" id="mob-cnt-all">0</span></button>
+            <button type="button" class="filter-chip" data-mob-filter="update" aria-pressed="false">待更新 <span class="chip-count tabular" id="mob-cnt-update">0</span></button>
+            <button type="button" class="filter-chip" data-mob-filter="error" aria-pressed="false">异常 <span class="chip-count tabular" id="mob-cnt-error">0</span></button>
+            <button type="button" class="filter-chip" data-mob-filter="control" aria-pressed="false">控制中心</button>
+          </div>
+
+          <div class="list-meta-bar">
+            <label class="inline-check small list-check-all">
+              <input type="checkbox" id="hosts-select-all" aria-label="全选当前列表中的客户端节点">
+              <span id="list-count-text" class="tabular muted">0 台主机</span>
+            </label>
+            <button type="button" id="active-filter-reset" class="link-btn" hidden>清除筛选</button>
           </div>
         </div>
 
-        <div tabindex="0" role="region" aria-labelledby="clients-caption" class="table-wrapper panel">
-          <table class="clients-table">
-            <caption id="clients-caption" class="visually-hidden">纳管的 NetBird Linux 客户端节点列表</caption>
-            <thead>
-              <tr>
-                <th scope="col" class="col-check">
-                  <label class="check-hit" title="全选当前筛选结果">
-                    <input type="checkbox" id="clients-select-all" aria-label="全选当前列表客户端">
-                  </label>
-                </th>
-                <th scope="col">节点</th>
-                <th scope="col">地址</th>
-                <th scope="col">架构 / 系统</th>
-                <th scope="col">下载模式</th>
-                <th scope="col">当前版本</th>
-                <th scope="col">官方最新</th>
-                <th scope="col">状态</th>
-                <th scope="col" class="col-actions">操作</th>
-              </tr>
-            </thead>
-            <tbody id="clients-tbody">
-              <tr><td colspan="9" class="table-empty muted">正在加载客户端节点…</td></tr>
-            </tbody>
-          </table>
+        <div id="hosts-list" class="hosts-scroll" role="listbox" aria-label="主机清单" tabindex="0">
+          <div class="pane-empty muted small">正在加载纳管主机…</div>
+        </div>
+
+        <div class="pane-footer">
+          <div id="bulk-bar" class="bulk-bar" hidden>
+            <span class="small tabular" id="bulk-count-text">已选 0 台客户端</span>
+            <div class="bulk-actions">
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-clear-selection">取消</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-upgrade-selected">批量升级</button>
+            </div>
+          </div>
+          <div id="list-footer-default" class="list-footer-default">
+            <button type="button" class="btn btn-sm btn-secondary-neutral" id="btn-upgrade-all-clients">升级全部客户端</button>
+            <span class="shortcut-hint">↑↓ 切节点 · / 搜索 · ` 终端</span>
+          </div>
         </div>
       </section>
 
-      <!-- 实时日志与任务历史 -->
-      <section id="logs-section" class="logs-grid" aria-label="执行日志与任务历史">
-        <div class="panel terminal-card">
-          <div class="card-header">
-            <div class="terminal-title-row">
-              <h2>执行日志</h2>
-              <span id="log-status-pill" class="status-badge status-neutral" aria-live="polite">空闲</span>
-              <span id="log-job-title" class="muted small truncate-inline"></span>
-              <button type="button" class="btn btn-sm btn-secondary-neutral" id="btn-reconnect-log" hidden>重新连接</button>
-            </div>
-            <div class="header-actions">
-              <label class="inline-check small">
-                <input type="checkbox" id="log-autoscroll" checked> 自动滚动
-              </label>
-              <button type="button" class="btn btn-sm btn-ghost" id="btn-copy-log">复制</button>
-              <button type="button" class="btn btn-sm btn-ghost" id="btn-clear-log">清屏</button>
-            </div>
-          </div>
-          <div id="log-output" class="terminal-body" role="log" aria-label="任务执行日志" tabindex="0">
-            <div class="log-placeholder">暂无任务输出。点击任意升级、回滚或一键编排按钮即可实时查看流式日志。</div>
-          </div>
+      <!-- 右侧节点详情检视器（独立滚动） -->
+      <section id="inspector-pane" class="wb-inspector-pane" aria-label="节点详情检视器">
+        <div id="inspector-empty" class="inspector-empty" hidden>
+          <p class="muted" id="inspector-empty-text">请选择左侧主机查看详情、执行探测或发起升级。</p>
+          <button type="button" class="btn btn-primary" id="empty-add-node-btn">添加第一台节点</button>
         </div>
 
-        <aside class="panel history-card" aria-labelledby="sec-history-title">
-          <div class="card-header">
-            <h2 id="sec-history-title">任务历史</h2>
-            <button type="button" class="btn btn-sm btn-ghost" id="btn-refresh-jobs">刷新</button>
+        <div id="inspector-content" class="inspector-content">
+          <div class="inspector-header">
+            <button type="button" class="btn btn-sm btn-ghost mobile-back-btn" id="btn-back-to-list">← 返回主机列表</button>
+
+            <div class="inspector-title-bar">
+              <div class="inspector-identity">
+                <div class="inspector-name-row">
+                  <h2 id="ins-title">—</h2>
+                  <span id="ins-roles" class="role-chip-row"></span>
+                  <span id="ins-status-badge"></span>
+                </div>
+                <div class="inspector-sub mono" id="ins-meta">—</div>
+                <div class="inspector-note muted small" id="ins-note" hidden></div>
+              </div>
+
+              <div class="inspector-actions" id="ins-actions"></div>
+            </div>
+
+            <div class="inspector-tabs" role="tablist" aria-label="节点检视面板">
+              <button type="button" role="tab" id="tab-overview" aria-selected="true" data-ins-tab="overview">运行与更新</button>
+              <button type="button" role="tab" id="tab-backups" aria-selected="false" data-ins-tab="backups">
+                备份与版本 <span id="tab-backups-count" class="tab-count tabular"></span>
+              </button>
+              <button type="button" role="tab" id="tab-jobs" aria-selected="false" data-ins-tab="jobs">
+                本机任务 <span id="tab-jobs-count" class="tab-count tabular"></span>
+              </button>
+            </div>
           </div>
-          <ul id="jobs-list" class="jobs-list">
-            <li class="muted small history-empty">暂无历史任务</li>
-          </ul>
-        </aside>
+
+          <div class="inspector-scroll">
+            <div id="ins-diag-slot" class="ins-diag-slot"></div>
+
+            <div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="ins-panel"></div>
+            <div id="panel-backups" role="tabpanel" aria-labelledby="tab-backups" class="ins-panel" hidden></div>
+            <div id="panel-jobs" role="tabpanel" aria-labelledby="tab-jobs" class="ins-panel" hidden></div>
+          </div>
+        </div>
       </section>
     </main>
+
+    <!-- Row 3: 可折叠、可拖拽调整高度的底部终端抽屉 -->
+    <section id="terminal-dock" class="terminal-dock" data-open="false" data-max="false" aria-label="执行日志与任务历史">
+      <div id="dock-resizer" class="dock-resizer" role="separator" aria-orientation="horizontal" aria-label="拖拽调整执行日志高度" tabindex="0"></div>
+      <div class="dock-header">
+        <div class="dock-left">
+          <button type="button" class="dock-toggle-btn" id="btn-toggle-dock" aria-expanded="false" aria-controls="dock-body">
+            <svg class="dock-chevron" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>执行日志</span>
+          </button>
+          <span id="log-status-pill" class="status-badge status-neutral" aria-live="polite">空闲</span>
+          <span id="log-job-title" class="muted small truncate-inline"></span>
+          <button type="button" class="btn btn-sm btn-secondary-neutral" id="btn-reconnect-log" hidden>重新连接</button>
+        </div>
+
+        <div class="dock-right">
+          <label class="inline-check small dock-autoscroll">
+            <input type="checkbox" id="log-autoscroll" checked>
+            <span>自动滚动</span>
+          </label>
+          <button type="button" class="btn btn-sm btn-ghost" id="btn-copy-log">复制</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="btn-clear-log">清屏</button>
+          <button type="button" class="btn btn-sm btn-ghost dock-max-btn" id="btn-dock-max" aria-label="放大或还原日志终端">放大</button>
+        </div>
+      </div>
+
+      <div id="dock-body" class="dock-body">
+        <div class="dock-split">
+          <div id="log-output" class="terminal-body" role="log" aria-label="任务执行日志" tabindex="0">
+            <div class="log-placeholder">暂无任务输出。发起任意升级、回滚或点击任务历史即可在此查看实时流式日志。</div>
+          </div>
+          <aside class="dock-history" aria-label="全部任务历史">
+            <div class="dock-history-head">
+              <span class="small strong-label">全部任务历史</span>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-refresh-jobs">刷新</button>
+            </div>
+            <ul id="jobs-list" class="jobs-list">
+              <li class="muted small history-empty">暂无历史任务</li>
+            </ul>
+          </aside>
+        </div>
+      </div>
+    </section>
   </div>
 
   <!-- 添加 / 编辑节点弹窗 -->

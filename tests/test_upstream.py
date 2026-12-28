@@ -284,3 +284,72 @@ async def test_upstream_snapshot_fallback_and_short_cache_on_error(tmp_path: Pat
         snap_recovered = await client.get_upstream_snapshot(refresh=False)
     assert mock_apt_retry.await_count == 2
     assert snap_recovered["apt"]["amd64"]["error"] == ""
+
+
+@pytest.mark.asyncio
+async def test_inspect_official_image_reuses_cached_metadata_when_digest_unchanged(tmp_path: Path) -> None:
+    import json
+
+    cfg = Settings(bind="127.0.0.1", port=8770, password="", data_dir=tmp_path, github_token="")
+    client = UpstreamClient(cfg)
+
+    state = {
+        "digest": "sha256:m1",
+        "config_digest": "sha256:c1",
+        "version": "0.86.1",
+        "created": "2026-12-28T00:00:00Z",
+    }
+    calls: list[list[str]] = []
+
+    async def fake_run_cmd(args: list[str], *, timeout: int = 60) -> tuple[int, str, str]:
+        calls.append(args)
+        sub = args[1]
+        if sub == "digest":
+            return 0, f"{state['digest']}\n", ""
+        if sub == "manifest":
+            return 0, json.dumps({"config": {"digest": state["config_digest"]}}), ""
+        if sub == "config":
+            return (
+                0,
+                json.dumps(
+                    {
+                        "created": state["created"],
+                        "config": {"Labels": {"org.opencontainers.image.version": state["version"]}},
+                    }
+                ),
+                "",
+            )
+        raise AssertionError(f"unexpected crane command: {args}")
+
+    with patch("app.upstream._run_cmd", side_effect=fake_run_cmd):
+        first = await client.inspect_official_image("management", "linux/amd64")
+        assert len(calls) == 3
+        assert first.version == "0.86.1"
+        assert first.config_digest == "sha256:c1"
+
+        second = await client.inspect_official_image("management", "linux/amd64")
+        assert len(calls) == 4
+        assert second == first
+
+        state.update(
+            {
+                "digest": "sha256:m2",
+                "config_digest": "sha256:c2",
+                "version": "0.86.2",
+                "created": "2026-12-29T00:00:00Z",
+            }
+        )
+        third = await client.inspect_official_image("management", "linux/amd64")
+        assert len(calls) == 7
+        assert third.version == "0.86.2"
+        assert third.config_digest == "sha256:c2"
+
+
+def test_build_control_probe_script_consolidates_docker_inspect() -> None:
+    from app.probe import build_control_probe_script
+
+    script = build_control_probe_script("/data/backups")
+    assert "docker image inspect" in script
+    assert "docker inspect" in script
+    assert "image_id={{.Id}}" in script
+    assert "container_state={{with .State}}{{.Status}}{{end}}" in script

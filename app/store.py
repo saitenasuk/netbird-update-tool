@@ -113,7 +113,59 @@ class Store:
             if len(new_nodes) == len(nodes):
                 return False
             self._write_nodes_unlocked(new_nodes)
+            self.delete_probe_cache(node_id)
             return True
+
+    # ---------- Probe Cache (/data/probe_cache.json) ----------
+
+    def _read_probe_cache_unlocked(self) -> dict[str, dict[str, Any]]:
+        path = self.settings.probe_cache_file
+        if not path.exists():
+            return {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        return {str(k): v for k, v in raw.items() if isinstance(v, dict)}
+
+    def _write_probe_cache_unlocked(self, cache: dict[str, dict[str, Any]]) -> None:
+        _atomic_write_text(
+            self.settings.probe_cache_file,
+            json.dumps(cache, ensure_ascii=False, indent=2),
+            mode=0o644,
+        )
+
+    def read_probe_cache(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            return self._read_probe_cache_unlocked()
+
+    def save_probe_result(self, node_id: str, probe: dict[str, Any]) -> None:
+        with self._lock:
+            cache = self._read_probe_cache_unlocked()
+            cache[node_id] = probe
+            self._write_probe_cache_unlocked(cache)
+
+    def save_probe_batch(
+        self,
+        probes: dict[str, dict[str, Any]],
+        *,
+        valid_node_ids: Optional[set[str]] = None,
+    ) -> None:
+        with self._lock:
+            cache = self._read_probe_cache_unlocked()
+            cache.update(probes)
+            if valid_node_ids is not None:
+                cache = {k: v for k, v in cache.items() if k in valid_node_ids}
+            self._write_probe_cache_unlocked(cache)
+
+    def delete_probe_cache(self, node_id: str) -> None:
+        with self._lock:
+            cache = self._read_probe_cache_unlocked()
+            if node_id in cache:
+                cache.pop(node_id, None)
+                self._write_probe_cache_unlocked(cache)
 
     # ---------- SSH Keys (/data/keys) ----------
 

@@ -6,13 +6,31 @@ import asyncio
 import json
 import re
 import shlex
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, AsyncGenerator, Awaitable
 
 from app.models import ALL_CONTROL_SERVICES, NodeConfig
 from app.ssh import SSHClient, sudo_prefix
 
 BACKUP_TAG_RE = re.compile(r"^netbirdio/([a-z0-9_-]+):backup-(\d{8}-\d{6})$")
 BACKUP_FILE_RE = re.compile(r"^netbird-data-(\d{8}-\d{6})\.tar\.gz$")
+
+FAST_PROBE_TIMEOUT = 15
+FAST_PROBE_CONNECT_TIMEOUT = 8
+FAST_PROBE_CONNECTION_ATTEMPTS = 1
+FAST_PROBE_RETRIES = 1
+FAST_PROBE_RETRY_DELAY = 0.8
+
+_DOCKER_IMAGE_INSPECT_FMT = (
+    "image_id={{.Id}}\n"
+    'image_version={{with .Config}}{{with .Labels}}{{index . "org.opencontainers.image.version"}}{{end}}{{end}}\n'
+    "image_created={{.Created}}"
+)
+_DOCKER_CONTAINER_INSPECT_FMT = (
+    "container_state={{with .State}}{{.Status}}{{end}}\n"
+    "container_image_id={{.Image}}\n"
+    'container_version={{with .Config}}{{with .Labels}}{{index . "org.opencontainers.image.version"}}{{end}}{{end}}'
+)
 
 
 def normalize_arch(uname_m: str) -> str:
@@ -35,26 +53,18 @@ def _parse_kv_section(lines: list[str]) -> dict[str, str]:
 
 def build_control_probe_script(backup_dir: str) -> str:
     q_backup = shlex.quote(backup_dir)
+    q_img_fmt = shlex.quote(_DOCKER_IMAGE_INSPECT_FMT)
+    q_ctr_fmt = shlex.quote(_DOCKER_CONTAINER_INSPECT_FMT)
     svcs = " ".join(ALL_CONTROL_SERVICES)
     return f"""
 set +e
 for svc in {svcs}; do
   echo "===SVC:$svc==="
   img="netbirdio/$svc:latest"
-  img_id=$(docker image inspect "$img" --format '{{{{.Id}}}}' 2>/dev/null)
-  img_ver=$(docker image inspect "$img" --format '{{{{index .Config.Labels "org.opencontainers.image.version"}}}}' 2>/dev/null)
-  img_created=$(docker image inspect "$img" --format '{{{{.Created}}}}' 2>/dev/null)
   cname="netbird-$svc"
-  c_state=$(docker inspect "$cname" --format '{{{{.State.Status}}}}' 2>/dev/null)
-  c_img_id=$(docker inspect "$cname" --format '{{{{.Image}}}}' 2>/dev/null)
-  c_ver=$(docker inspect "$cname" --format '{{{{index .Config.Labels "org.opencontainers.image.version"}}}}' 2>/dev/null)
-  echo "image_id=$img_id"
-  echo "image_version=$img_ver"
-  echo "image_created=$img_created"
   echo "container_name=$cname"
-  echo "container_state=${{c_state:-missing}}"
-  echo "container_image_id=$c_img_id"
-  echo "container_version=$c_ver"
+  docker image inspect "$img" --format {q_img_fmt} 2>/dev/null || true
+  docker inspect "$cname" --format {q_ctr_fmt} 2>/dev/null || true
 done
 echo "===BACKUPS_IMG==="
 docker images --format '{{{{.Repository}}}}:{{{{.Tag}}}}' 2>/dev/null | grep -E '^netbirdio/(management|dashboard|signal|relay):backup-[0-9]{{8}}-[0-9]{{6}}$' || true
@@ -221,34 +231,68 @@ def parse_client_probe_output(stdout: str) -> dict[str, Any]:
     }
 
 
-async def probe_control_center(ssh: SSHClient, node: NodeConfig) -> dict[str, Any]:
+async def probe_control_center(
+    ssh: SSHClient,
+    node: NodeConfig,
+    *,
+    fast: bool = False,
+) -> dict[str, Any]:
     assert node.control_center is not None
     sudo = sudo_prefix(node.ssh)
     script = build_control_probe_script(node.control_center.backup_dir)
     cmd = f"{sudo}bash -s" if sudo else "bash -s"
-    res = await ssh.run_command(
-        node.ssh,
-        cmd,
-        stdin_bytes=script.encode("utf-8"),
-        timeout=45,
-        retries=2,
-    )
+    if fast:
+        res = await ssh.run_command(
+            node.ssh,
+            cmd,
+            stdin_bytes=script.encode("utf-8"),
+            timeout=FAST_PROBE_TIMEOUT,
+            retries=FAST_PROBE_RETRIES,
+            connect_timeout=FAST_PROBE_CONNECT_TIMEOUT,
+            connection_attempts=FAST_PROBE_CONNECTION_ATTEMPTS,
+            retry_delay=FAST_PROBE_RETRY_DELAY,
+        )
+    else:
+        res = await ssh.run_command(
+            node.ssh,
+            cmd,
+            stdin_bytes=script.encode("utf-8"),
+            timeout=45,
+            retries=2,
+        )
     if res.returncode != 0:
         err = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
         raise RuntimeError(err)
     return parse_control_probe_output(res.stdout)
 
 
-async def probe_client(ssh: SSHClient, node: NodeConfig) -> dict[str, Any]:
+async def probe_client(
+    ssh: SSHClient,
+    node: NodeConfig,
+    *,
+    fast: bool = False,
+) -> dict[str, Any]:
     sudo = sudo_prefix(node.ssh)
     script = build_client_probe_script(sudo)
-    res = await ssh.run_command(
-        node.ssh,
-        "bash -s",
-        stdin_bytes=script.encode("utf-8"),
-        timeout=45,
-        retries=2,
-    )
+    if fast:
+        res = await ssh.run_command(
+            node.ssh,
+            "bash -s",
+            stdin_bytes=script.encode("utf-8"),
+            timeout=FAST_PROBE_TIMEOUT,
+            retries=FAST_PROBE_RETRIES,
+            connect_timeout=FAST_PROBE_CONNECT_TIMEOUT,
+            connection_attempts=FAST_PROBE_CONNECTION_ATTEMPTS,
+            retry_delay=FAST_PROBE_RETRY_DELAY,
+        )
+    else:
+        res = await ssh.run_command(
+            node.ssh,
+            "bash -s",
+            stdin_bytes=script.encode("utf-8"),
+            timeout=45,
+            retries=2,
+        )
     if res.returncode != 0:
         err = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
         raise RuntimeError(err)
@@ -265,21 +309,24 @@ async def probe_node(ssh: SSHClient, node: NodeConfig) -> dict[str, Any]:
         "control_center": None,
         "client": None,
     }
-    errors: list[str] = []
+    tasks: list[tuple[str, str, Awaitable[dict[str, Any]]]] = []
     if "control_center" in node.roles and node.control_center is not None:
-        try:
-            result["control_center"] = await probe_control_center(ssh, node)
-            result["online"] = True
-        except Exception as exc:
-            errors.append(f"控制中心探测失败: {exc}")
+        tasks.append(("control_center", "控制中心探测失败", probe_control_center(ssh, node, fast=True)))
     if "client" in node.roles and node.client is not None:
-        try:
-            result["client"] = await probe_client(ssh, node)
-            result["online"] = True
-        except Exception as exc:
-            errors.append(f"客户端探测失败: {exc}")
+        tasks.append(("client", "客户端探测失败", probe_client(ssh, node, fast=True)))
+
+    errors: list[str] = []
+    if tasks:
+        outcomes = await asyncio.gather(*(coro for _, _, coro in tasks), return_exceptions=True)
+        for (field, err_label, _), outcome in zip(tasks, outcomes):
+            if isinstance(outcome, BaseException):
+                errors.append(f"{err_label}: {outcome}")
+            else:
+                result[field] = outcome
+                result["online"] = True
     if errors:
         result["error"] = "；".join(errors)
+    result["probed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     return result
 
 
@@ -288,3 +335,18 @@ async def probe_all_nodes(ssh: SSHClient, nodes: list[NodeConfig]) -> dict[str, 
         return {}
     probes = await asyncio.gather(*(probe_node(ssh, node) for node in nodes))
     return {p["node_id"]: p for p in probes}
+
+
+async def stream_probe_nodes(ssh: SSHClient, nodes: list[NodeConfig]) -> AsyncGenerator[dict[str, Any], None]:
+    if not nodes:
+        return
+    tasks = [asyncio.create_task(probe_node(ssh, node)) for node in nodes]
+    try:
+        for fut in asyncio.as_completed(tasks):
+            yield await fut
+    finally:
+        pending = [t for t in tasks if not t.done()]
+        for t in pending:
+            t.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)

@@ -26,7 +26,7 @@ from app.models import (
     UpgradeClientRequest,
     UpgradeControlRequest,
 )
-from app.probe import probe_all_nodes, probe_node
+from app.probe import probe_all_nodes, probe_node, stream_probe_nodes
 from app.ssh import SSHClient, sudo_prefix
 from app.store import Store
 from app.updater_client import upgrade_client
@@ -173,14 +173,54 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     async def probe_all() -> dict[str, Any]:
         nodes = store.list_nodes()
         results = await probe_all_nodes(ssh, nodes)
+        store.save_probe_batch(results, valid_node_ids={n.id for n in nodes})
         return {"probes": results}
+
+    @app.get("/api/probe/cached", dependencies=[Depends(require_auth)])
+    async def probe_cached() -> dict[str, Any]:
+        valid_ids = {n.id for n in store.list_nodes()}
+        cached = store.read_probe_cache()
+        return {"probes": {nid: p for nid, p in cached.items() if nid in valid_ids}}
+
+    @app.get("/api/probe/stream", dependencies=[Depends(require_auth)])
+    async def probe_stream() -> StreamingResponse:
+        nodes = store.list_nodes()
+
+        async def _sse() -> AsyncGenerator[str, None]:
+            total = len(nodes)
+            yield f"data: {json.dumps({'type': 'start', 'total': total, 'node_ids': [n.id for n in nodes]}, ensure_ascii=False)}\n\n"
+            done = 0
+            async for res in stream_probe_nodes(ssh, nodes):
+                done += 1
+                store.save_probe_result(res["node_id"], res)
+                event = {
+                    "type": "probe",
+                    "node_id": res["node_id"],
+                    "probe": res,
+                    "done": done,
+                    "total": total,
+                }
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'total': total}, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(
+            _sse(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
 
     @app.post("/api/nodes/{node_id}/probe", dependencies=[Depends(require_auth)])
     async def probe_one(node_id: str) -> dict[str, Any]:
         node = store.get_node(node_id)
         if node is None:
             raise HTTPException(status_code=404, detail=f"找不到节点: {node_id}")
-        return await probe_node(ssh, node)
+        res = await probe_node(ssh, node)
+        store.save_probe_result(node.id, res)
+        return res
 
     # ---------- SSH Keys ----------
 

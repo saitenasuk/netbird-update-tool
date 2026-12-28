@@ -30,6 +30,23 @@ def sudo_prefix(ssh_cfg: SSHConfig) -> str:
     return "sudo -n " if ssh_cfg.sudo and ssh_cfg.user != "root" else ""
 
 
+_NON_RETRYABLE_SSH_ERRORS = (
+    "permission denied",
+    "could not resolve hostname",
+    "name or service not known",
+    "host key verification failed",
+    "connection refused",
+    "no route to host",
+    "network is unreachable",
+    "host is unreachable",
+)
+
+
+def _is_non_retryable_ssh_stderr(stderr: str) -> bool:
+    low = (stderr or "").lower()
+    return any(pat in low for pat in _NON_RETRYABLE_SSH_ERRORS)
+
+
 async def _emit(cb: Optional[LogCallback], line: str) -> None:
     if cb is None:
         return
@@ -42,7 +59,14 @@ class SSHClient:
     def __init__(self, store: Store) -> None:
         self.store = store
 
-    def _base_args(self, ssh_cfg: SSHConfig, *, no_stdin: bool = False) -> list[str]:
+    def _base_args(
+        self,
+        ssh_cfg: SSHConfig,
+        *,
+        no_stdin: bool = False,
+        connect_timeout: int = 20,
+        connection_attempts: int = 2,
+    ) -> list[str]:
         key_file = self.store.key_path(ssh_cfg.key_name)
         if not key_file.exists():
             raise SSHError(f"找不到 SSH 私钥文件: {ssh_cfg.key_name}")
@@ -56,9 +80,9 @@ class SSHClient:
             "-o",
             "BatchMode=yes",
             "-o",
-            "ConnectTimeout=20",
+            f"ConnectTimeout={max(1, int(connect_timeout))}",
             "-o",
-            "ConnectionAttempts=2",
+            f"ConnectionAttempts={max(1, int(connection_attempts))}",
             "-o",
             "ServerAliveInterval=15",
             "-o",
@@ -83,8 +107,15 @@ class SSHClient:
         stdin_bytes: Optional[bytes] = None,
         timeout: int = 60,
         on_line: Optional[LogCallback] = None,
+        connect_timeout: int = 20,
+        connection_attempts: int = 2,
     ) -> SSHResult:
-        args = self._base_args(ssh_cfg, no_stdin=stdin_bytes is None)
+        args = self._base_args(
+            ssh_cfg,
+            no_stdin=stdin_bytes is None,
+            connect_timeout=connect_timeout,
+            connection_attempts=connection_attempts,
+        )
         args.append(cmd)
 
         proc = await asyncio.create_subprocess_exec(
@@ -152,6 +183,9 @@ class SSHClient:
         on_line: Optional[LogCallback] = None,
         check: bool = False,
         retries: int = 0,
+        connect_timeout: int = 20,
+        connection_attempts: int = 2,
+        retry_delay: float = 1.5,
     ) -> SSHResult:
         attempts = max(0, int(retries)) + 1
         last_exc: Optional[Exception] = None
@@ -165,16 +199,22 @@ class SSHClient:
                     stdin_bytes=stdin_bytes,
                     timeout=timeout,
                     on_line=on_line,
+                    connect_timeout=connect_timeout,
+                    connection_attempts=connection_attempts,
                 )
             except SSHError as exc:
                 last_exc = exc
                 if idx + 1 < attempts:
-                    await asyncio.sleep(1.5)
+                    await asyncio.sleep(retry_delay)
                     continue
                 raise
 
-            if result.returncode == 255 and idx + 1 < attempts:
-                await asyncio.sleep(1.5)
+            if (
+                result.returncode == 255
+                and idx + 1 < attempts
+                and not _is_non_retryable_ssh_stderr(result.stderr)
+            ):
+                await asyncio.sleep(retry_delay)
                 continue
             break
 

@@ -66,3 +66,60 @@ def test_rate_limit_after_repeated_failures(tmp_path: Path) -> None:
     for _ in range(5):
         assert client.post("/api/auth/login", json={"password": "bad"}).status_code == 401
     assert client.post("/api/auth/login", json={"password": "correct-password"}).status_code == 429
+
+
+def test_probe_cache_and_stream_endpoints(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    import json
+    import app.probe as probe_mod
+
+    client = _make_client(tmp_path, password="pw")
+
+    assert client.get("/api/probe/cached").status_code == 401
+    assert client.get("/api/probe/stream").status_code == 401
+
+    assert client.post("/api/auth/login", json={"password": "pw"}).status_code == 200
+
+    for nid in ("slow-node", "fast-node"):
+        res = client.post(
+            "/api/nodes",
+            json={
+                "id": nid,
+                "name": nid,
+                "ssh": {"host": "127.0.0.1", "port": 22, "user": "root", "key_name": "nbtool-ed25519"},
+                "roles": ["client"],
+            },
+        )
+        assert res.status_code == 201
+
+    async def fake_probe_node(_ssh, node):
+        await asyncio.sleep(0.05 if node.id == "slow-node" else 0.0)
+        return {
+            "node_id": node.id,
+            "name": node.name,
+            "roles": list(node.roles),
+            "online": True,
+            "error": "",
+            "control_center": None,
+            "client": {"cli_version": "0.86.1", "service_active": "active", "arch": "amd64"},
+            "probed_at": "2026-12-28T15:00:00+00:00",
+        }
+
+    monkeypatch.setattr(probe_mod, "probe_node", fake_probe_node)
+
+    events = []
+    with client.stream("GET", "/api/probe/stream") as resp:
+        assert resp.status_code == 200
+        for line in resp.iter_lines():
+            if line.startswith("data: "):
+                events.append(json.loads(line[6:]))
+
+    assert events[0]["type"] == "start"
+    assert events[0]["total"] == 2
+    probe_events = [e for e in events if e["type"] == "probe"]
+    assert [e["node_id"] for e in probe_events] == ["fast-node", "slow-node"]
+    assert events[-1]["type"] == "done"
+
+    cached = client.get("/api/probe/cached")
+    assert cached.status_code == 200
+    assert set(cached.json()["probes"].keys()) == {"fast-node", "slow-node"}

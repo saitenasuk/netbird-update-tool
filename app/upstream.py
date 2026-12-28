@@ -180,6 +180,7 @@ class UpstreamClient:
         self.settings = settings
         self._cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._apt_cache: dict[str, tuple[float, list[AptPackageEntry]]] = {}
+        self._image_meta_cache: dict[tuple[str, str], tuple[str, OfficialImageInfo]] = {}
 
     def _github_headers(self) -> dict[str, str]:
         headers = {
@@ -285,10 +286,23 @@ class UpstreamClient:
             )
             if rc != 0:
                 raise RuntimeError((err or out).strip() or f"crane digest exit {rc}")
-            manifest_digest = out.strip().splitlines()[-1].strip()
-            if not manifest_digest.startswith("sha256:"):
-                raise RuntimeError(f"异常的 digest 返回: {manifest_digest!r}")
+            raw_digest = out.strip().splitlines()[-1].strip()
+            if not raw_digest.startswith("sha256:"):
+                raise RuntimeError(f"异常的 digest 返回: {raw_digest!r}")
 
+            cache_key = (service, platform)
+            cached_entry = self._image_meta_cache.get(cache_key)
+            if cached_entry is not None:
+                cached_raw_digest, cached_info = cached_entry
+                if (
+                    (raw_digest == cached_raw_digest or raw_digest == cached_info.manifest_digest)
+                    and not cached_info.error
+                    and cached_info.manifest_digest
+                    and cached_info.config_digest
+                ):
+                    return cached_info
+
+            manifest_digest = raw_digest
             rc, m_out, m_err = await _run_cmd(
                 ["crane", "manifest", f"{repo}@{manifest_digest}"],
                 timeout=45,
@@ -326,7 +340,7 @@ class UpstreamClient:
             version = str(labels.get("org.opencontainers.image.version") or "")
             created = str(cfg.get("created") or labels.get("org.opencontainers.image.created") or "")
 
-            return OfficialImageInfo(
+            info = OfficialImageInfo(
                 service=service,
                 platform=platform,
                 manifest_digest=manifest_digest,
@@ -334,6 +348,8 @@ class UpstreamClient:
                 version=version,
                 created=created,
             )
+            self._image_meta_cache[cache_key] = (raw_digest, info)
+            return info
         except Exception as exc:
             return OfficialImageInfo(
                 service=service,

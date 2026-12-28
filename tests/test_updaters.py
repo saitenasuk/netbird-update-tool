@@ -224,3 +224,84 @@ async def test_ssh_run_command_retries_on_exit_255(tmp_path: Path) -> None:
     assert calls == 3
     assert res.returncode == 0
     assert res.stdout == "OK"
+
+
+@pytest.mark.asyncio
+async def test_ssh_base_args_and_fast_fail_on_permanent_error(tmp_path: Path) -> None:
+    from app.models import SSHConfig
+    from app.ssh import SSHClient, SSHResult
+    from app.store import Store
+
+    cfg = Settings(bind="127.0.0.1", port=8770, password="", data_dir=tmp_path, github_token="")
+    store = Store(cfg)
+    key_file = store.key_path("nbtool-ed25519")
+    key_file.parent.mkdir(parents=True, exist_ok=True)
+    key_file.write_text("dummy-key", encoding="utf-8")
+
+    ssh = SSHClient(store)
+    ssh_cfg = SSHConfig(host="127.0.0.1", port=22, user="root", key_name="nbtool-ed25519")
+    args = ssh._base_args(ssh_cfg, no_stdin=True, connect_timeout=8, connection_attempts=1)
+    assert "ConnectTimeout=8" in args
+    assert "ConnectionAttempts=1" in args
+
+    calls = 0
+
+    async def fake_once(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return SSHResult(255, "", "Permission denied (publickey).")
+
+    with patch.object(ssh, "_run_command_once", side_effect=fake_once), patch(
+        "app.ssh.asyncio.sleep", new=AsyncMock()
+    ):
+        res = await ssh.run_command(
+            ssh_cfg,
+            "echo OK",
+            timeout=15,
+            retries=2,
+            connect_timeout=8,
+            connection_attempts=1,
+            retry_delay=0.1,
+        )
+
+    assert calls == 1
+    assert res.returncode == 255
+
+
+@pytest.mark.asyncio
+async def test_probe_node_runs_dual_role_concurrently_with_fast_profile() -> None:
+    import asyncio
+    import app.probe as probe_mod
+
+    node = NodeConfig(
+        id="dual-node",
+        name="双角色节点",
+        ssh={"host": "127.0.0.1", "port": 22, "user": "root", "key_name": "nbtool-ed25519"},
+        roles=["control_center", "client"],
+    )
+
+    ctrl_started = asyncio.Event()
+    client_started = asyncio.Event()
+
+    async def fake_ctrl(_ssh, _node, *, fast: bool = False):
+        assert fast is True
+        ctrl_started.set()
+        await asyncio.wait_for(client_started.wait(), timeout=1.0)
+        return {"services": {}, "backups": []}
+
+    async def fake_client(_ssh, _node, *, fast: bool = False):
+        assert fast is True
+        client_started.set()
+        await asyncio.wait_for(ctrl_started.wait(), timeout=1.0)
+        return {"cli_version": "0.86.1", "service_active": "active"}
+
+    with (
+        patch.object(probe_mod, "probe_control_center", new=fake_ctrl),
+        patch.object(probe_mod, "probe_client", new=fake_client),
+    ):
+        res = await probe_mod.probe_node(object(), node)  # type: ignore[arg-type]
+
+    assert res["online"] is True
+    assert res["error"] == ""
+    assert res["control_center"] == {"services": {}, "backups": []}
+    assert res["client"] == {"cli_version": "0.86.1", "service_active": "active"}

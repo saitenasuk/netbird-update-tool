@@ -48,6 +48,10 @@ class Settings:
         return self.data_dir / "known_hosts"
 
     @property
+    def probe_cache_file(self) -> Path:
+        return self.data_dir / "probe_cache.json"
+
+    @property
     def session_secret_file(self) -> Path:
         return self.data_dir / ".session_secret"
 

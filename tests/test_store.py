@@ -94,3 +94,40 @@ def test_key_generate_and_delete_protection(tmp_path: Path) -> None:
     store.delete_node("n1")
     store.delete_key("test-ed25519")
     assert store.list_keys() == []
+
+
+def test_probe_cache_persistence_and_delete_cleanup(tmp_path: Path) -> None:
+    store = _make_store(tmp_path)
+    store.create_node(
+        NodeConfig(
+            id="n1",
+            name="Node 1",
+            ssh={"host": "10.0.0.1", "key_name": "nbtool-ed25519"},
+            roles=["client"],
+        )
+    )
+    store.create_node(
+        NodeConfig(
+            id="n2",
+            name="Node 2",
+            ssh={"host": "10.0.0.2", "key_name": "nbtool-ed25519"},
+            roles=["client"],
+        )
+    )
+
+    assert store.read_probe_cache() == {}
+    store.save_probe_result("n1", {"node_id": "n1", "online": True})
+    assert store.read_probe_cache() == {"n1": {"node_id": "n1", "online": True}}
+
+    store.save_probe_batch(
+        {
+            "n2": {"node_id": "n2", "online": False},
+            "stale": {"node_id": "stale", "online": False},
+        },
+        valid_node_ids={"n1", "n2"},
+    )
+    cached = store.read_probe_cache()
+    assert set(cached.keys()) == {"n1", "n2"}
+
+    store.delete_node("n1")
+    assert set(store.read_probe_cache().keys()) == {"n2"}
