@@ -12,6 +12,7 @@ import { KeysDialog } from "@/components/KeysDialog";
 import { RollbackDialog } from "@/components/RollbackDialog";
 import { ClientVersionDialog } from "@/components/ClientVersionDialog";
 import { ConfirmDialog, type ConfirmOptions } from "@/components/ConfirmDialog";
+import { UpgradeAllSummary } from "@/components/UpgradeAllSummary";
 import { api, setUnauthorizedHandler } from "@/lib/api";
 import { analyzeFleet } from "@/lib/fleet";
 import { useTheme } from "@/hooks/useTheme";
@@ -22,11 +23,28 @@ import {
   type ControlSelection,
   type JobMeta,
   type NodeConfig,
+  type NodeProbeResult,
   type SSHKeyMeta,
   type SSHTestState,
   type UpstreamSnapshot,
 } from "@/types/api";
 import { fmtVer, readPref, writePref } from "@/lib/utils";
+
+const PROBE_STALE_MS = 10 * 60 * 1000;
+
+function getStaleNodes(
+  nodes: NodeConfig[],
+  cachedProbes: Record<string, NodeProbeResult>
+): NodeConfig[] {
+  const now = Date.now();
+  return nodes.filter((node) => {
+    const cached = cachedProbes[node.id];
+    if (!cached || !cached.probed_at) return true;
+    const probedMs = Date.parse(cached.probed_at);
+    if (Number.isNaN(probedMs)) return true;
+    return now - probedMs >= PROBE_STALE_MS;
+  });
+}
 
 function useIsDesktop(): boolean {
   const [isDesktop, setIsDesktop] = useState(() =>
@@ -196,7 +214,7 @@ export default function App() {
   }, [isDesktop]);
 
   const loadAll = useCallback(
-    async (refreshUpstream = false, opts?: { onLocalReady?: () => void }) => {
+    async (forceRefresh = false, opts?: { onLocalReady?: () => void }) => {
       let localReadyFired = false;
       const fireLocalReady = () => {
         if (!localReadyFired) {
@@ -259,13 +277,20 @@ export default function App() {
         }
 
         const upPromise = api
-          .getUpstream(refreshUpstream)
+          .getUpstream(forceRefresh)
           .then((snap) => setUpstream(snap))
           .catch((err) => {
             toast.error(`查询官方版本失败: ${err instanceof Error ? err.message : String(err)}`);
           });
 
-        if (nextNodes.length > 0) startProbeStream(nextNodes);
+        if (forceRefresh) {
+          if (nextNodes.length > 0) startProbeStream(nextNodes);
+        } else {
+          const staleNodes = getStaleNodes(nextNodes, cachedRes.probes || {});
+          if (staleNodes.length > 0) {
+            startProbeStream(staleNodes, { subset: staleNodes.length < nextNodes.length });
+          }
+        }
         await upPromise;
       } catch (err) {
         fireLocalReady();
@@ -596,19 +621,21 @@ export default function App() {
 
   const handleUpgradeAll = useCallback(async () => {
     const ok = await confirm({
-      title: "一键编排升级",
-      message: `将按顺序执行：\n1) 升级控制中心（${fleet.controlNodes.length} 个节点）并通过健康检查\n2) 顺序升级全部客户端（${fleet.clientNodes.length} 台，国内机免代理离线推送）\n\n若控制中心阶段失败，会自动中止后续客户端升级；无变更节点会自动跳过。`,
-      okLabel: "开始编排升级",
+      title: "一键升级全部节点",
+      message: "按顺序升级控制中心与全部客户端，无变更节点自动跳过。",
+      content: <UpgradeAllSummary fleet={fleet} upstream={upstream} />,
+      maxWidthClass: "w-[min(94vw,540px)]",
+      okLabel: "开始升级",
     });
     if (!ok) return;
     try {
       const job = await api.startUpgradeAll();
-      toast.success("一键编排任务已启动");
+      toast.success("一键升级任务已启动");
       await handleJobStarted(job);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     }
-  }, [confirm, fleet.clientNodes.length, fleet.controlNodes.length, handleJobStarted]);
+  }, [confirm, fleet, handleJobStarted, upstream]);
 
   const handleOpenKeys = useCallback(async () => {
     try {

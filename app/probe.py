@@ -10,16 +10,16 @@ from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Awaitable
 
 from app.models import ALL_CONTROL_SERVICES, NodeConfig
-from app.ssh import SSHClient, sudo_prefix
+from app.ssh import SSHClient, format_ssh_failure, sudo_prefix
 
 BACKUP_TAG_RE = re.compile(r"^netbirdio/([a-z0-9_-]+):backup-(\d{8}-\d{6})$")
 BACKUP_FILE_RE = re.compile(r"^netbird-data-(\d{8}-\d{6})\.tar\.gz$")
 
-FAST_PROBE_TIMEOUT = 15
-FAST_PROBE_CONNECT_TIMEOUT = 8
+FAST_PROBE_TIMEOUT = 25
+FAST_PROBE_CONNECT_TIMEOUT = 12
 FAST_PROBE_CONNECTION_ATTEMPTS = 1
-FAST_PROBE_RETRIES = 1
-FAST_PROBE_RETRY_DELAY = 0.8
+FAST_PROBE_RETRIES = 2
+FAST_PROBE_RETRY_DELAY = 1.0
 
 _DOCKER_IMAGE_INSPECT_FMT = (
     "image_id={{.Id}}\n"
@@ -251,6 +251,7 @@ async def probe_control_center(
             connect_timeout=FAST_PROBE_CONNECT_TIMEOUT,
             connection_attempts=FAST_PROBE_CONNECTION_ATTEMPTS,
             retry_delay=FAST_PROBE_RETRY_DELAY,
+            use_mux=True,
         )
     else:
         res = await ssh.run_command(
@@ -261,8 +262,7 @@ async def probe_control_center(
             retries=2,
         )
     if res.returncode != 0:
-        err = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
-        raise RuntimeError(err)
+        raise RuntimeError(format_ssh_failure(res, node.ssh))
     return parse_control_probe_output(res.stdout)
 
 
@@ -284,6 +284,7 @@ async def probe_client(
             connect_timeout=FAST_PROBE_CONNECT_TIMEOUT,
             connection_attempts=FAST_PROBE_CONNECTION_ATTEMPTS,
             retry_delay=FAST_PROBE_RETRY_DELAY,
+            use_mux=True,
         )
     else:
         res = await ssh.run_command(
@@ -294,8 +295,7 @@ async def probe_client(
             retries=2,
         )
     if res.returncode != 0:
-        err = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
-        raise RuntimeError(err)
+        raise RuntimeError(format_ssh_failure(res, node.ssh))
     return parse_client_probe_output(res.stdout)
 
 

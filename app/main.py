@@ -27,7 +27,7 @@ from app.models import (
     UpgradeControlRequest,
 )
 from app.probe import probe_all_nodes, probe_node, stream_probe_nodes
-from app.ssh import SSHClient, sudo_prefix
+from app.ssh import SSHClient, format_ssh_failure, sudo_prefix
 from app.store import Store
 from app.updater_client import upgrade_client
 from app.updater_control import rollback_control_center, upgrade_control_center
@@ -148,14 +148,23 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             check_cmd += "echo SUDO_OK=na;"
 
         try:
-            res = await ssh.run_command(node.ssh, check_cmd, timeout=30, retries=1)
+            res = await ssh.run_command(
+                node.ssh,
+                check_cmd,
+                timeout=25,
+                retries=2,
+                connect_timeout=12,
+                connection_attempts=1,
+                retry_delay=1.0,
+                use_mux=True,
+            )
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
         if res.returncode != 0:
             return {
                 "ok": False,
-                "error": res.stderr.strip() or res.stdout.strip() or f"SSH exit {res.returncode}",
+                "error": format_ssh_failure(res, node.ssh),
             }
         kv = dict(ln.split("=", 1) for ln in res.stdout.splitlines() if "=" in ln)
         deps = {k[4:]: v == "1" for k, v in kv.items() if k.startswith("CMD_")}
@@ -173,8 +182,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     async def probe_all() -> dict[str, Any]:
         nodes = store.list_nodes()
         results = await probe_all_nodes(ssh, nodes)
-        store.save_probe_batch(results, valid_node_ids={n.id for n in nodes})
-        return {"probes": results}
+        saved = store.save_probe_batch(results, valid_node_ids={n.id for n in nodes})
+        return {"probes": saved}
 
     @app.get("/api/probe/cached", dependencies=[Depends(require_auth)])
     async def probe_cached() -> dict[str, Any]:
@@ -183,8 +192,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return {"probes": {nid: p for nid, p in cached.items() if nid in valid_ids}}
 
     @app.get("/api/probe/stream", dependencies=[Depends(require_auth)])
-    async def probe_stream() -> StreamingResponse:
+    async def probe_stream(node_ids: Optional[str] = Query(default=None)) -> StreamingResponse:
         nodes = store.list_nodes()
+        if node_ids is not None:
+            wanted = {nid.strip() for nid in node_ids.split(",") if nid.strip()}
+            nodes = [n for n in nodes if n.id in wanted]
 
         async def _sse() -> AsyncGenerator[str, None]:
             total = len(nodes)
@@ -192,11 +204,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             done = 0
             async for res in stream_probe_nodes(ssh, nodes):
                 done += 1
-                store.save_probe_result(res["node_id"], res)
+                saved = store.save_probe_result(res["node_id"], res)
                 event = {
                     "type": "probe",
-                    "node_id": res["node_id"],
-                    "probe": res,
+                    "node_id": saved["node_id"],
+                    "probe": saved,
                     "done": done,
                     "total": total,
                 }
@@ -219,8 +231,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if node is None:
             raise HTTPException(status_code=404, detail=f"找不到节点: {node_id}")
         res = await probe_node(ssh, node)
-        store.save_probe_result(node.id, res)
-        return res
+        return store.save_probe_result(node.id, res)
 
     # ---------- SSH Keys ----------
 
@@ -421,7 +432,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         try:
             return jobs.start_job(
                 kind="upgrade_all",
-                title="一键编排更新（控制中心 → 全部客户端）",
+                title="一键升级（控制中心 → 全部客户端）",
                 node_ids=all_ids,
                 params=payload.model_dump(mode="json"),
                 coro_factory=_run,

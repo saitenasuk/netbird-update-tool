@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -7,10 +8,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 export interface ConfirmOptions {
   title: string;
-  message: string;
+  message?: string;
+  content?: ReactNode;
+  maxWidthClass?: string;
   okLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
@@ -25,10 +29,19 @@ interface ConfirmDialogProps {
 export function ConfirmDialog({ open, options, onResolve }: ConfirmDialogProps) {
   return (
     <AlertDialog open={open} onOpenChange={(next) => !next && onResolve(false)}>
-      <AlertDialogContent>
-        <div className="flex flex-col gap-2 px-5 py-5">
+      <AlertDialogContent className={cn(options?.maxWidthClass)}>
+        <div className="flex flex-col gap-3 px-5 py-5">
           <AlertDialogTitle>{options?.title || "确认操作"}</AlertDialogTitle>
-          <AlertDialogDescription>{options?.message || ""}</AlertDialogDescription>
+          {options?.content ? (
+            <>
+              <AlertDialogDescription className="sr-only">
+                {options.message || options.title}
+              </AlertDialogDescription>
+              <div>{options.content}</div>
+            </>
+          ) : (
+            <AlertDialogDescription>{options?.message || ""}</AlertDialogDescription>
+          )}
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-border-subtle bg-surface-sub px-5 py-3">
           <AlertDialogCancel asChild>

@@ -305,3 +305,55 @@ async def test_probe_node_runs_dual_role_concurrently_with_fast_profile() -> Non
     assert res["error"] == ""
     assert res["control_center"] == {"services": {}, "backups": []}
     assert res["client"] == {"cli_version": "0.86.1", "service_active": "active"}
+
+
+@pytest.mark.asyncio
+async def test_ssh_mux_ipqos_log_level_and_failure_formatting(tmp_path: Path) -> None:
+    from app.models import SSHConfig
+    from app.ssh import SSHClient, SSHResult, format_ssh_failure
+    from app.store import Store
+
+    cfg = Settings(bind="127.0.0.1", port=8770, password="", data_dir=tmp_path, github_token="")
+    store = Store(cfg)
+    key_file = store.key_path("nbtool-ed25519")
+    key_file.parent.mkdir(parents=True, exist_ok=True)
+    key_file.write_text("dummy-key", encoding="utf-8")
+
+    ssh = SSHClient(store)
+    ssh_cfg = SSHConfig(host="129.221.129.230", port=22, user="ubuntu", key_name="nbtool-ed25519")
+    args = ssh._base_args(ssh_cfg, no_stdin=True, connect_timeout=12, connection_attempts=1, use_mux=True)
+    assert "IPQoS=none" in args
+    assert "LogLevel=INFO" in args
+    assert "ControlMaster=auto" in args
+    assert "ControlPersist=90s" in args
+    assert any(a.startswith("ControlPath=") for a in args)
+
+    assert "SSH 握手阶段连接被远端或中间网络重置" in format_ssh_failure(
+        SSHResult(255, "", "Warning: Permanently added '129.221.129.230' (ED25519) to the list of known hosts.\n"),
+        ssh_cfg,
+    )
+    assert format_ssh_failure(SSHResult(255, "", "Connection reset by peer\n"), ssh_cfg) == "Connection reset by peer"
+
+    mux_flags: list[bool] = []
+    clear_calls = 0
+
+    def fake_clear(_cfg):
+        nonlocal clear_calls
+        clear_calls += 1
+
+    async def fake_once(*args, use_mux=False, **kwargs):
+        mux_flags.append(use_mux)
+        if len(mux_flags) == 1:
+            return SSHResult(255, "", "kex_exchange_identification: Connection closed by remote host")
+        return SSHResult(0, "OK", "")
+
+    with (
+        patch.object(ssh, "_clear_mux_socket", side_effect=fake_clear),
+        patch.object(ssh, "_run_command_once", side_effect=fake_once),
+        patch("app.ssh.asyncio.sleep", new=AsyncMock()),
+    ):
+        res = await ssh.run_command(ssh_cfg, "echo OK", timeout=25, retries=1, use_mux=True, retry_delay=0.1)
+
+    assert res.returncode == 0
+    assert mux_flags == [True, False]
+    assert clear_calls == 1

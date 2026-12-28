@@ -219,10 +219,10 @@ export function TopBar({
           className="hidden sm:inline-flex"
         >
           {runningJob
-            ? "编排执行中…"
+            ? "升级中…"
             : fleet.totalUpdates > 0
-            ? `一键编排 (${fleet.totalUpdates})`
-            : "一键编排升级"}
+            ? `一键升级 (${fleet.totalUpdates})`
+            : "一键升级"}
         </Button>
 
         <Tooltip>

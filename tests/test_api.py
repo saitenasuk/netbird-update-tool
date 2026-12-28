@@ -123,3 +123,13 @@ def test_probe_cache_and_stream_endpoints(tmp_path: Path, monkeypatch) -> None:
     cached = client.get("/api/probe/cached")
     assert cached.status_code == 200
     assert set(cached.json()["probes"].keys()) == {"fast-node", "slow-node"}
+
+    # Subset streaming via node_ids query param
+    subset_events = []
+    with client.stream("GET", "/api/probe/stream?node_ids=fast-node") as resp:
+        assert resp.status_code == 200
+        for line in resp.iter_lines():
+            if line.startswith("data: "):
+                subset_events.append(json.loads(line[6:]))
+    assert subset_events[0]["total"] == 1
+    assert [e["node_id"] for e in subset_events if e["type"] == "probe"] == ["fast-node"]

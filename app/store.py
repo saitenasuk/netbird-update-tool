@@ -141,24 +141,51 @@ class Store:
         with self._lock:
             return self._read_probe_cache_unlocked()
 
-    def save_probe_result(self, node_id: str, probe: dict[str, Any]) -> None:
+    @staticmethod
+    def _merge_probe_snapshot(
+        previous: Optional[dict[str, Any]],
+        current: dict[str, Any],
+    ) -> dict[str, Any]:
+        if not previous or not current.get("error"):
+            return current
+        merged = dict(current)
+        preserved = False
+        if merged.get("control_center") is None and previous.get("control_center") is not None:
+            merged["control_center"] = previous["control_center"]
+            preserved = True
+        if merged.get("client") is None and previous.get("client") is not None:
+            merged["client"] = previous["client"]
+            preserved = True
+        if preserved:
+            merged["stale_snapshot"] = True
+            merged["last_ok_at"] = previous.get("last_ok_at") or previous.get("probed_at") or ""
+        return merged
+
+    def save_probe_result(self, node_id: str, probe: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             cache = self._read_probe_cache_unlocked()
-            cache[node_id] = probe
+            merged = self._merge_probe_snapshot(cache.get(node_id), probe)
+            cache[node_id] = merged
             self._write_probe_cache_unlocked(cache)
+            return merged
 
     def save_probe_batch(
         self,
         probes: dict[str, dict[str, Any]],
         *,
         valid_node_ids: Optional[set[str]] = None,
-    ) -> None:
+    ) -> dict[str, dict[str, Any]]:
         with self._lock:
             cache = self._read_probe_cache_unlocked()
-            cache.update(probes)
+            merged_map: dict[str, dict[str, Any]] = {}
+            for node_id, probe in probes.items():
+                merged = self._merge_probe_snapshot(cache.get(node_id), probe)
+                cache[node_id] = merged
+                merged_map[node_id] = merged
             if valid_node_ids is not None:
                 cache = {k: v for k, v in cache.items() if k in valid_node_ids}
             self._write_probe_cache_unlocked(cache)
+            return merged_map
 
     def delete_probe_cache(self, node_id: str) -> None:
         with self._lock:

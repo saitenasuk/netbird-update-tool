@@ -108,6 +108,8 @@ export interface NodeProbeResult {
   control_center: ControlProbe | null;
   client: ClientProbe | null;
   probed_at?: string;
+  stale_snapshot?: boolean;
+  last_ok_at?: string;
 }
 
 export interface SSHTestResponse {

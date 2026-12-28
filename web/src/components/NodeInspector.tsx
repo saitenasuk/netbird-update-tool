@@ -163,15 +163,6 @@ export function NodeInspector({
                 {!info.isProbing && <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />}
                 {info.isProbing ? "探测中…" : "探测"}
               </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={testingSSH}
-                onClick={() => onTestSSH(node.id)}
-              >
-                {!testingSSH && <Terminal className="h-3.5 w-3.5" aria-hidden="true" />}
-                {testingSSH ? "测试中…" : "测试 SSH"}
-              </Button>
               <Button variant="ghost" size="sm" onClick={() => onEdit(node)}>
                 <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">编辑</span>
@@ -187,9 +178,9 @@ export function NodeInspector({
                     <RefreshCw className="h-3.5 w-3.5 text-text-muted" aria-hidden="true" />
                     重新探测状态
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => onTestSSH(node.id)}>
+                  <DropdownMenuItem disabled={testingSSH} onSelect={() => onTestSSH(node.id)}>
                     <Terminal className="h-3.5 w-3.5 text-text-muted" aria-hidden="true" />
-                    测试 SSH 连通性
+                    {testingSSH ? "正在测试 SSH…" : "测试 SSH 连通性"}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => onEdit(node)}>
                     <Edit3 className="h-3.5 w-3.5 text-text-muted" aria-hidden="true" />
@@ -233,12 +224,28 @@ export function NodeInspector({
             {info.probeErr && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-border bg-danger-soft px-4 py-3">
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-semibold text-danger">探测失败原因</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[13px] font-semibold text-danger">探测失败原因</span>
+                    {wrap?.stale_snapshot && wrap?.last_ok_at && (
+                      <span className="text-[12px] text-text-muted tabular">
+                        下方保留上次成功快照（{formatTime(wrap.last_ok_at)}）供参考
+                      </span>
+                    )}
+                  </div>
                   <div className="mt-0.5 break-words text-[12.5px] text-text">
                     {info.probeErr}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={info.isProbing}
+                    onClick={() => onProbe(node.id)}
+                  >
+                    {!info.isProbing && <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />}
+                    重试探测
+                  </Button>
                   <Button
                     variant="outline"
                     size="sm"

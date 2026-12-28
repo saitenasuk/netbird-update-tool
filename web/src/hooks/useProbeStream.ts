@@ -39,15 +39,19 @@ export function useProbeStream() {
   }, []);
 
   const startProbeStream = useCallback(
-    (nodes: NodeConfig[]) => {
+    (nodes: NodeConfig[], opts?: { subset?: boolean }) => {
       stopProbeStream();
       if (!nodes.length) return;
 
+      const ids = nodes.map((n) => n.id);
       let receivedAny = false;
-      setProbingNodes(new Set(nodes.map((n) => n.id)));
+      setProbingNodes(new Set(ids));
       setProbeProgress({ active: true, done: 0, total: nodes.length });
 
-      const es = new EventSource("/api/probe/stream");
+      const streamUrl = opts?.subset
+        ? `/api/probe/stream?node_ids=${encodeURIComponent(ids.join(","))}`
+        : "/api/probe/stream";
+      const es = new EventSource(streamUrl);
       esRef.current = es;
 
       es.onmessage = (ev) => {
@@ -90,8 +94,19 @@ export function useProbeStream() {
         stopProbeStream();
         if (!receivedAny) {
           try {
-            const res = await api.probeAll();
-            setProbes(res.probes || {});
+            if (opts?.subset) {
+              const results = await Promise.all(
+                ids.map((nid) => api.probeNode(nid).catch(() => null))
+              );
+              setProbes((prev) => {
+                const next = { ...prev };
+                for (const r of results) if (r) next[r.node_id] = r;
+                return next;
+              });
+            } else {
+              const res = await api.probeAll();
+              setProbes(res.probes || {});
+            }
           } catch (err) {
             toast.error(`探测节点状态失败: ${err instanceof Error ? err.message : String(err)}`);
           }

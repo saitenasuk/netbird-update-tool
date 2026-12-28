@@ -131,3 +131,49 @@ def test_probe_cache_persistence_and_delete_cleanup(tmp_path: Path) -> None:
 
     store.delete_node("n1")
     assert set(store.read_probe_cache().keys()) == {"n2"}
+
+
+def test_probe_cache_preserves_last_good_snapshot_on_error(tmp_path: Path) -> None:
+    store = _make_store(tmp_path)
+    store.create_node(
+        NodeConfig(
+            id="sg",
+            name="Singapore",
+            ssh={"host": "10.0.0.3", "key_name": "nbtool-ed25519"},
+            roles=["client"],
+        )
+    )
+
+    good = {
+        "node_id": "sg",
+        "name": "Singapore",
+        "roles": ["client"],
+        "online": True,
+        "error": "",
+        "control_center": None,
+        "client": {"cli_version": "0.86.1", "netbird_ip": "100.75.0.185/16", "service_active": "active"},
+        "probed_at": "2026-12-28T16:00:00+00:00",
+    }
+    store.save_probe_result("sg", good)
+
+    failed = {
+        "node_id": "sg",
+        "name": "Singapore",
+        "roles": ["client"],
+        "online": False,
+        "error": "客户端探测失败: SSH 握手阶段连接被远端或中间网络重置（10.0.0.3:22，exit 255）",
+        "control_center": None,
+        "client": None,
+        "probed_at": "2026-12-28T16:15:00+00:00",
+    }
+    merged = store.save_probe_result("sg", failed)
+    assert merged["online"] is False
+    assert "exit 255" in merged["error"]
+    assert merged["stale_snapshot"] is True
+    assert merged["last_ok_at"] == "2026-12-28T16:00:00+00:00"
+    assert merged["client"] == good["client"]
+
+    # Subsequent healthy probe replaces snapshot and clears stale_snapshot
+    recovered = store.save_probe_result("sg", {**good, "probed_at": "2026-12-28T16:20:00+00:00"})
+    assert "stale_snapshot" not in recovered
+    assert recovered["online"] is True
