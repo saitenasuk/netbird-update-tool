@@ -148,7 +148,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             check_cmd += "echo SUDO_OK=na;"
 
         try:
-            res = await ssh.run_command(node.ssh, check_cmd, timeout=20)
+            res = await ssh.run_command(node.ssh, check_cmd, timeout=30, retries=1)
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 

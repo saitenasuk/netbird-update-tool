@@ -188,3 +188,99 @@ async def test_pull_official_image_tar_uses_real_file_path(tmp_path: Path) -> No
 
     assert not tiny_dest.exists()
     assert not tiny_tmp.exists()
+
+
+@pytest.mark.asyncio
+async def test_fetch_github_release_prefers_redirect_without_token(tmp_path: Path) -> None:
+    cfg = Settings(bind="127.0.0.1", port=8770, password="", data_dir=tmp_path, github_token="")
+    client = UpstreamClient(cfg)
+
+    class FakeResp:
+        def __init__(self, status_code: int, headers: dict[str, str]) -> None:
+            self.status_code = status_code
+            self.headers = headers
+
+    class FakeAsyncClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> "FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def head(self, url: str, headers: dict[str, str] | None = None) -> FakeResp:
+            assert url == "https://github.com/netbirdio/netbird/releases/latest"
+            return FakeResp(302, {"location": "https://github.com/netbirdio/netbird/releases/tag/v0.86.1"})
+
+    with patch("app.upstream.httpx.AsyncClient", FakeAsyncClient), patch.object(
+        client, "_fetch_github_release_via_api", new=AsyncMock()
+    ) as mock_api:
+        rel = await client.fetch_github_release("netbirdio/netbird")
+
+    assert rel["version"] == "0.86.1"
+    assert rel["tag"] == "v0.86.1"
+    assert rel["error"] == ""
+    mock_api.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_upstream_snapshot_fallback_and_short_cache_on_error(tmp_path: Path) -> None:
+    cfg = Settings(bind="127.0.0.1", port=8770, password="", data_dir=tmp_path, github_token="")
+    client = UpstreamClient(cfg)
+
+    from app.upstream import AptPackageEntry, OfficialImageInfo
+
+    fail_rel = {"repo": "x", "tag": "", "version": "", "url": "https://github.com/x", "published_at": "", "error": "timeout"}
+    mock_img = OfficialImageInfo(
+        service="management",
+        platform="linux/amd64",
+        manifest_digest="sha256:m1",
+        config_digest="sha256:c1",
+        version="0.86.1",
+        created="",
+    )
+    mock_db = OfficialImageInfo(
+        service="dashboard",
+        platform="linux/amd64",
+        manifest_digest="sha256:m2",
+        config_digest="sha256:c2",
+        version="v2.104.0",
+        created="",
+    )
+    mock_sig = OfficialImageInfo("signal", "linux/amd64", "sha256:m3", "sha256:c3", "0.86.1", "")
+    mock_rel = OfficialImageInfo("relay", "linux/amd64", "sha256:m4", "sha256:c4", "0.86.1", "")
+    apt_entry = [AptPackageEntry("netbird", "0.86.1", "amd64", "pool/a.deb", "abc", 100)]
+
+    with (
+        patch.object(client, "fetch_github_release", new=AsyncMock(return_value=fail_rel)),
+        patch.object(client, "fetch_apt_packages", new=AsyncMock(return_value=apt_entry)),
+        patch.object(client, "inspect_official_image", new=AsyncMock(side_effect=[mock_img, mock_db, mock_sig, mock_rel])),
+    ):
+        snap = await client.get_upstream_snapshot(refresh=True)
+
+    assert snap["releases"]["netbird"]["version"] == "0.86.1"
+    assert snap["releases"]["netbird"]["error"] == ""
+    assert snap["releases"]["dashboard"]["version"] == "2.104.0"
+    assert snap["releases"]["dashboard"]["error"] == ""
+
+    # When an upstream error remains (e.g., APT error), cache TTL must stay short (15s)
+    with (
+        patch.object(client, "fetch_github_release", new=AsyncMock(return_value=fail_rel)),
+        patch.object(client, "fetch_apt_packages", new=AsyncMock(side_effect=RuntimeError("apt down"))),
+        patch.object(client, "inspect_official_image", new=AsyncMock(side_effect=[mock_img, mock_db, mock_sig, mock_rel])),
+    ):
+        snap_err = await client.get_upstream_snapshot(refresh=True)
+    assert snap_err["apt"]["amd64"]["error"] == "apt down"
+    # Backdate cache timestamp by 20s (> 15s short TTL, < 300s normal TTL) and ensure refresh happens
+    ts, cached = client._cache["linux/amd64"]
+    client._cache["linux/amd64"] = (ts - 20.0, cached)
+    with (
+        patch.object(client, "fetch_github_release", new=AsyncMock(return_value=fail_rel)),
+        patch.object(client, "fetch_apt_packages", new=AsyncMock(return_value=apt_entry)) as mock_apt_retry,
+        patch.object(client, "inspect_official_image", new=AsyncMock(side_effect=[mock_img, mock_db, mock_sig, mock_rel])),
+    ):
+        snap_recovered = await client.get_upstream_snapshot(refresh=False)
+    assert mock_apt_retry.await_count == 2
+    assert snap_recovered["apt"]["amd64"]["error"] == ""

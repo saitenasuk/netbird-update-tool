@@ -190,7 +190,49 @@ class UpstreamClient:
             headers["Authorization"] = f"Bearer {self.settings.github_token}"
         return headers
 
-    async def fetch_github_release(self, repo: str) -> dict[str, Any]:
+    async def fetch_github_release_via_redirect(self, repo: str) -> dict[str, Any]:
+        """Resolve latest release tag via github.com 302 redirect (no API rate limit)."""
+        latest_url = f"https://github.com/{repo}/releases/latest"
+        last_err = ""
+        for attempt in range(2):
+            try:
+                async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
+                    resp = await client.head(
+                        latest_url,
+                        headers={"User-Agent": "netbird-update-tool/2.0"},
+                    )
+                    if resp.status_code not in (301, 302, 303, 307, 308):
+                        resp = await client.get(
+                            latest_url,
+                            headers={"User-Agent": "netbird-update-tool/2.0"},
+                        )
+                location = str(resp.headers.get("location") or "")
+                m = re.search(r"/releases/tag/([^/?#]+)", location)
+                if not m:
+                    raise RuntimeError(f"未从跳转头解析到 tag（status={resp.status_code}, location={location!r}）")
+                tag = m.group(1)
+                return {
+                    "repo": repo,
+                    "tag": tag,
+                    "version": normalize_version(tag),
+                    "url": f"https://github.com/{repo}/releases/tag/{tag}",
+                    "published_at": "",
+                    "error": "",
+                }
+            except Exception as exc:
+                last_err = str(exc)
+                if attempt == 0:
+                    await asyncio.sleep(0.6)
+        return {
+            "repo": repo,
+            "tag": "",
+            "version": "",
+            "url": f"https://github.com/{repo}/releases",
+            "published_at": "",
+            "error": last_err,
+        }
+
+    async def _fetch_github_release_via_api(self, repo: str) -> dict[str, Any]:
         url = f"{GITHUB_API_BASE}/repos/{repo}/releases/latest"
         try:
             async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
@@ -215,6 +257,20 @@ class UpstreamClient:
                 "published_at": "",
                 "error": str(exc),
             }
+
+    async def fetch_github_release(self, repo: str) -> dict[str, Any]:
+        if self.settings.github_token:
+            primary = await self._fetch_github_release_via_api(repo)
+            if primary["version"]:
+                return primary
+            fallback = await self.fetch_github_release_via_redirect(repo)
+            return fallback if fallback["version"] else primary
+        # 无 Token 时优先走 github.com 302 跳转，避免共享出口 IP 触发 api.github.com 限流
+        primary = await self.fetch_github_release_via_redirect(repo)
+        if primary["version"]:
+            return primary
+        fallback = await self._fetch_github_release_via_api(repo)
+        return fallback if fallback["version"] else primary
 
     async def inspect_official_image(
         self,
@@ -492,7 +548,17 @@ class UpstreamClient:
         now = time.monotonic()
         if not refresh and platform in self._cache:
             ts, snapshot = self._cache[platform]
-            if now - ts < self.settings.upstream_cache_ttl:
+            has_err = any(
+                [
+                    snapshot.get("releases", {}).get("netbird", {}).get("error"),
+                    snapshot.get("releases", {}).get("dashboard", {}).get("error"),
+                    snapshot.get("apt", {}).get("amd64", {}).get("error"),
+                    snapshot.get("apt", {}).get("arm64", {}).get("error"),
+                    *(info.get("error") for info in snapshot.get("images", {}).values()),
+                ]
+            )
+            ttl = 15 if has_err else self.settings.upstream_cache_ttl
+            if now - ts < ttl:
                 return snapshot
 
         async def _safe_apt(arch: str) -> dict[str, Any]:
@@ -514,6 +580,33 @@ class UpstreamClient:
             *(self.inspect_official_image(svc, platform) for svc in ALL_CONTROL_SERVICES),
         )
 
+        images_map = {info.service: info.to_dict() for info in img_infos}
+
+        # GitHub 不可达时用 APT / 官方镜像版本兜底展示
+        if not nb_rel.get("version"):
+            fallback_nb = normalize_version(
+                apt_amd64.get("latest") or images_map.get("management", {}).get("version") or ""
+            )
+            if fallback_nb:
+                nb_rel = {
+                    **nb_rel,
+                    "tag": f"v{fallback_nb}",
+                    "version": fallback_nb,
+                    "url": f"https://github.com/netbirdio/netbird/releases/tag/v{fallback_nb}",
+                    "error": "",
+                }
+
+        if not db_rel.get("version"):
+            fallback_db = normalize_version(images_map.get("dashboard", {}).get("version") or "")
+            if fallback_db:
+                db_rel = {
+                    **db_rel,
+                    "tag": f"v{fallback_db}",
+                    "version": fallback_db,
+                    "url": f"https://github.com/netbirdio/dashboard/releases/tag/v{fallback_db}",
+                    "error": "",
+                }
+
         snapshot = {
             "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "platform": platform,
@@ -521,7 +614,7 @@ class UpstreamClient:
                 "netbird": nb_rel,
                 "dashboard": db_rel,
             },
-            "images": {info.service: info.to_dict() for info in img_infos},
+            "images": images_map,
             "apt": {
                 "amd64": apt_amd64,
                 "arm64": apt_arm64,

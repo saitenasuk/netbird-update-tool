@@ -52,6 +52,8 @@ def test_backup_and_prune_script_contains_retention() -> None:
         ["management", "relay"],
     )
     assert "netbird-data-20261228-190000.tar.gz" in script
+    assert "du -h" not in script
+    assert "ls -lh" in script
     assert "tail -n +8" in script
     assert "backup-20261228-190000" in script
     assert "netbirdio/$svc:$old_tag" in script
@@ -192,3 +194,33 @@ async def test_upgrade_controller_push_uses_docker_load_and_cleans_temp_tag(tmp_
     assert any("docker tag sha256:cfg-management-1234567890 netbirdio/management:latest" in c for c in remote_cmds)
     assert any("docker rmi netbirdio/management:i-was-a-digest" in c for c in remote_cmds)
     assert list(cfg.cache_images_dir.glob("*.tar")) == []
+
+
+@pytest.mark.asyncio
+async def test_ssh_run_command_retries_on_exit_255(tmp_path: Path) -> None:
+    from app.models import SSHConfig
+    from app.ssh import SSHClient, SSHResult
+    from app.store import Store
+
+    cfg = Settings(bind="127.0.0.1", port=8770, password="", data_dir=tmp_path, github_token="")
+    store = Store(cfg)
+    ssh = SSHClient(store)
+    ssh_cfg = SSHConfig(host="127.0.0.1", port=22, user="root", key_name="nbtool-ed25519")
+
+    calls = 0
+
+    async def fake_once(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls < 3:
+            return SSHResult(255, "", "Connection timed out during banner exchange")
+        return SSHResult(0, "OK", "")
+
+    with patch.object(ssh, "_run_command_once", side_effect=fake_once), patch(
+        "app.ssh.asyncio.sleep", new=AsyncMock()
+    ):
+        res = await ssh.run_command(ssh_cfg, "echo OK", timeout=45, retries=2)
+
+    assert calls == 3
+    assert res.returncode == 0
+    assert res.stdout == "OK"

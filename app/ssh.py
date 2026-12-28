@@ -56,7 +56,9 @@ class SSHClient:
             "-o",
             "BatchMode=yes",
             "-o",
-            "ConnectTimeout=12",
+            "ConnectTimeout=20",
+            "-o",
+            "ConnectionAttempts=2",
             "-o",
             "ServerAliveInterval=15",
             "-o",
@@ -73,7 +75,7 @@ class SSHClient:
         args.append(f"{ssh_cfg.user}@{ssh_cfg.host}")
         return args
 
-    async def run_command(
+    async def _run_command_once(
         self,
         ssh_cfg: SSHConfig,
         cmd: str,
@@ -81,7 +83,6 @@ class SSHClient:
         stdin_bytes: Optional[bytes] = None,
         timeout: int = 60,
         on_line: Optional[LogCallback] = None,
-        check: bool = False,
     ) -> SSHResult:
         args = self._base_args(ssh_cfg, no_stdin=stdin_bytes is None)
         args.append(cmd)
@@ -135,11 +136,51 @@ class SSHClient:
             await proc.wait()
             raise SSHError(f"SSH 命令超时（{timeout}s）: {ssh_cfg.user}@{ssh_cfg.host}") from exc
 
-        result = SSHResult(
+        return SSHResult(
             returncode=proc.returncode or 0,
             stdout="\n".join(stdout_lines),
             stderr="\n".join(stderr_lines),
         )
+
+    async def run_command(
+        self,
+        ssh_cfg: SSHConfig,
+        cmd: str,
+        *,
+        stdin_bytes: Optional[bytes] = None,
+        timeout: int = 60,
+        on_line: Optional[LogCallback] = None,
+        check: bool = False,
+        retries: int = 0,
+    ) -> SSHResult:
+        attempts = max(0, int(retries)) + 1
+        last_exc: Optional[Exception] = None
+        result: Optional[SSHResult] = None
+
+        for idx in range(attempts):
+            try:
+                result = await self._run_command_once(
+                    ssh_cfg,
+                    cmd,
+                    stdin_bytes=stdin_bytes,
+                    timeout=timeout,
+                    on_line=on_line,
+                )
+            except SSHError as exc:
+                last_exc = exc
+                if idx + 1 < attempts:
+                    await asyncio.sleep(1.5)
+                    continue
+                raise
+
+            if result.returncode == 255 and idx + 1 < attempts:
+                await asyncio.sleep(1.5)
+                continue
+            break
+
+        if result is None:
+            raise last_exc or SSHError(f"SSH 命令执行失败: {ssh_cfg.user}@{ssh_cfg.host}")
+
         if check and result.returncode != 0:
             msg = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
             raise SSHError(f"SSH 命令失败（{result.returncode}）: {msg}")

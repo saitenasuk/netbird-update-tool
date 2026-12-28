@@ -226,7 +226,13 @@ async def probe_control_center(ssh: SSHClient, node: NodeConfig) -> dict[str, An
     sudo = sudo_prefix(node.ssh)
     script = build_control_probe_script(node.control_center.backup_dir)
     cmd = f"{sudo}bash -s" if sudo else "bash -s"
-    res = await ssh.run_command(node.ssh, cmd, stdin_bytes=script.encode("utf-8"), timeout=30)
+    res = await ssh.run_command(
+        node.ssh,
+        cmd,
+        stdin_bytes=script.encode("utf-8"),
+        timeout=45,
+        retries=2,
+    )
     if res.returncode != 0:
         err = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
         raise RuntimeError(err)
@@ -236,7 +242,13 @@ async def probe_control_center(ssh: SSHClient, node: NodeConfig) -> dict[str, An
 async def probe_client(ssh: SSHClient, node: NodeConfig) -> dict[str, Any]:
     sudo = sudo_prefix(node.ssh)
     script = build_client_probe_script(sudo)
-    res = await ssh.run_command(node.ssh, "bash -s", stdin_bytes=script.encode("utf-8"), timeout=30)
+    res = await ssh.run_command(
+        node.ssh,
+        "bash -s",
+        stdin_bytes=script.encode("utf-8"),
+        timeout=45,
+        retries=2,
+    )
     if res.returncode != 0:
         err = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
         raise RuntimeError(err)

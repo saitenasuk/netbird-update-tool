@@ -70,9 +70,9 @@ tar -czf "$BACKUP_FILE" -C "$DATA_PARENT" "$DATA_BASE"
 TAR_RC=$?
 set -e
 if [ "$TAR_RC" -eq 0 ]; then
-  echo "✅ 数据备份完成: $BACKUP_FILE ($(du -h "$BACKUP_FILE" | cut -f1))"
+  echo "✅ 数据备份完成: $BACKUP_FILE ($(ls -lh "$BACKUP_FILE" | awk '{{print $5}}'))"
 elif [ "$TAR_RC" -eq 1 ] && [ -s "$BACKUP_FILE" ]; then
-  echo "⚠️ tar 报告文件在读取期间有变化，已生成非空备份: $BACKUP_FILE ($(du -h "$BACKUP_FILE" | cut -f1))"
+  echo "⚠️ tar 报告文件在读取期间有变化，已生成非空备份: $BACKUP_FILE ($(ls -lh "$BACKUP_FILE" | awk '{{print $5}}'))"
 else
   echo "❌ 数据备份失败 (tar exit $TAR_RC)"
   rm -f "$BACKUP_FILE"
