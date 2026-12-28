@@ -1,0 +1,16 @@
+services:
+  nbtool:
+    image: ghcr.io/saitenasuk/netbird-update-tool:latest
+    container_name: netbird-update-tool
+    restart: unless-stopped
+    # 复用宿主机网络栈，容器可直接访问局域网、VPN 内网及 OpenClash 代理路由
+    network_mode: host
+    environment:
+      NB_BIND: "0.0.0.0"
+      NB_PORT: "8770"
+      NB_COM_PASSWORD: "CHANGE_ME_STRONG_PASSWORD"
+      TZ: "Asia/Shanghai"
+      # 可选：提升 GitHub Releases API 速率限制
+      # GITHUB_TOKEN: ""
+    volumes:
+      - ./data:/data

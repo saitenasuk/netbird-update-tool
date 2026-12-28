@@ -1,0 +1,260 @@
+"""Async OpenSSH wrapper supporting streaming line logs and file piping."""
+
+from __future__ import annotations
+
+import asyncio
+import shlex
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Awaitable, Callable, Optional
+
+from app.models import SSHConfig
+from app.store import Store
+
+LogCallback = Callable[[str], Optional[Awaitable[None]]]
+
+
+class SSHError(RuntimeError):
+    """Raised when an SSH invocation fails or times out."""
+
+
+@dataclass(frozen=True)
+class SSHResult:
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+def sudo_prefix(ssh_cfg: SSHConfig) -> str:
+    return "sudo -n " if ssh_cfg.sudo and ssh_cfg.user != "root" else ""
+
+
+async def _emit(cb: Optional[LogCallback], line: str) -> None:
+    if cb is None:
+        return
+    res = cb(line)
+    if asyncio.iscoroutine(res):
+        await res
+
+
+class SSHClient:
+    def __init__(self, store: Store) -> None:
+        self.store = store
+
+    def _base_args(self, ssh_cfg: SSHConfig, *, no_stdin: bool = False) -> list[str]:
+        key_file = self.store.key_path(ssh_cfg.key_name)
+        if not key_file.exists():
+            raise SSHError(f"找不到 SSH 私钥文件: {ssh_cfg.key_name}")
+
+        args = [
+            "ssh",
+            "-i",
+            str(key_file),
+            "-p",
+            str(ssh_cfg.port),
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=12",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-o",
+            f"UserKnownHostsFile={self.store.settings.known_hosts_file}",
+            "-o",
+            "LogLevel=ERROR",
+        ]
+        if no_stdin:
+            args.append("-n")
+        args.append(f"{ssh_cfg.user}@{ssh_cfg.host}")
+        return args
+
+    async def run_command(
+        self,
+        ssh_cfg: SSHConfig,
+        cmd: str,
+        *,
+        stdin_bytes: Optional[bytes] = None,
+        timeout: int = 60,
+        on_line: Optional[LogCallback] = None,
+        check: bool = False,
+    ) -> SSHResult:
+        args = self._base_args(ssh_cfg, no_stdin=stdin_bytes is None)
+        args.append(cmd)
+
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdin=asyncio.subprocess.PIPE if stdin_bytes is not None else asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        stdout_lines: list[str] = []
+        stderr_lines: list[str] = []
+
+        async def _pump(stream: Optional[asyncio.StreamReader], bucket: list[str], is_err: bool) -> None:
+            if stream is None:
+                return
+            while True:
+                raw = await stream.readline()
+                if not raw:
+                    break
+                text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                bucket.append(text)
+                if on_line is not None:
+                    if is_err and not text:
+                        continue
+                    await _emit(on_line, f"[stderr] {text}" if is_err else text)
+
+        async def _feed() -> None:
+            if stdin_bytes is not None and proc.stdin is not None:
+                try:
+                    proc.stdin.write(stdin_bytes)
+                    await proc.stdin.drain()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                finally:
+                    proc.stdin.close()
+
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(
+                    _feed(),
+                    _pump(proc.stdout, stdout_lines, False),
+                    _pump(proc.stderr, stderr_lines, True),
+                    proc.wait(),
+                ),
+                timeout=timeout,
+            )
+        except asyncio.TimeoutError as exc:
+            proc.kill()
+            await proc.wait()
+            raise SSHError(f"SSH 命令超时（{timeout}s）: {ssh_cfg.user}@{ssh_cfg.host}") from exc
+
+        result = SSHResult(
+            returncode=proc.returncode or 0,
+            stdout="\n".join(stdout_lines),
+            stderr="\n".join(stderr_lines),
+        )
+        if check and result.returncode != 0:
+            msg = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
+            raise SSHError(f"SSH 命令失败（{result.returncode}）: {msg}")
+        return result
+
+    async def stream_file_to_command(
+        self,
+        ssh_cfg: SSHConfig,
+        local_path: Path,
+        remote_cmd: str,
+        *,
+        timeout: int = 600,
+        on_progress: Optional[LogCallback] = None,
+    ) -> SSHResult:
+        total_bytes = local_path.stat().st_size
+        args = self._base_args(ssh_cfg, no_stdin=False)
+        args.append(remote_cmd)
+
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        stdout_lines: list[str] = []
+        stderr_lines: list[str] = []
+
+        async def _writer() -> None:
+            assert proc.stdin is not None
+            sent = 0
+            last_report = time.monotonic()
+            last_pct = -10
+            started = last_report
+            chunk_size = 256 * 1024
+            try:
+                with local_path.open("rb") as fh:
+                    while True:
+                        chunk = fh.read(chunk_size)
+                        if not chunk:
+                            break
+                        proc.stdin.write(chunk)
+                        await proc.stdin.drain()
+                        sent += len(chunk)
+                        if on_progress and total_bytes > 0:
+                            now = time.monotonic()
+                            pct = int(sent * 100 / total_bytes)
+                            if (pct - last_pct >= 15) or (now - last_report >= 3.0) or sent == total_bytes:
+                                elapsed = max(now - started, 0.001)
+                                speed_mb = (sent / 1048576.0) / elapsed
+                                await _emit(
+                                    on_progress,
+                                    f"  传输进度: {sent / 1048576.0:.1f} / {total_bytes / 1048576.0:.1f} MB ({pct}%, {speed_mb:.1f} MB/s)",
+                                )
+                                last_pct = pct
+                                last_report = now
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except Exception:
+                    pass
+
+        async def _reader(stream: Optional[asyncio.StreamReader], bucket: list[str]) -> None:
+            if stream is None:
+                return
+            while True:
+                raw = await stream.readline()
+                if not raw:
+                    break
+                bucket.append(raw.decode("utf-8", errors="replace").rstrip("\r\n"))
+
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(
+                    _writer(),
+                    _reader(proc.stdout, stdout_lines),
+                    _reader(proc.stderr, stderr_lines),
+                    proc.wait(),
+                ),
+                timeout=timeout,
+            )
+        except asyncio.TimeoutError as exc:
+            proc.kill()
+            await proc.wait()
+            raise SSHError(f"SSH 流式传输超时（{timeout}s）") from exc
+
+        return SSHResult(
+            returncode=proc.returncode or 0,
+            stdout="\n".join(stdout_lines),
+            stderr="\n".join(stderr_lines),
+        )
+
+    async def upload_file(
+        self,
+        ssh_cfg: SSHConfig,
+        local_path: Path,
+        remote_path: str,
+        *,
+        mode: Optional[str] = None,
+        timeout: int = 300,
+        on_progress: Optional[LogCallback] = None,
+    ) -> None:
+        q_remote = shlex.quote(remote_path)
+        remote_cmd = f"umask 077 && cat > {q_remote}"
+        if mode:
+            remote_cmd += f" && chmod {shlex.quote(mode)} {q_remote}"
+        res = await self.stream_file_to_command(
+            ssh_cfg,
+            local_path,
+            remote_cmd,
+            timeout=timeout,
+            on_progress=on_progress,
+        )
+        if res.returncode != 0:
+            err = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
+            raise SSHError(f"上传文件到 {remote_path} 失败: {err}")

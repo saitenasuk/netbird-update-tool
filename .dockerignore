@@ -1,0 +1,10 @@
+.git
+.github
+tests
+README.md
+compose.yaml
+.gitignore
+__pycache__
+*.pyc
+.pytest_cache
+data

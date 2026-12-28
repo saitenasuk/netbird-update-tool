@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark light">
+  <title>NetBird 更新台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M16 6l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10v-6l8-4z' fill='none' stroke='%2310b981' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M12.5 16l2.4 2.4 4.8-5' fill='none' stroke='%2334d399' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- 登录视图 -->
+  <main id="login-view" class="login-shell" hidden>
+    <div class="login-card">
+      <div class="brand-row">
+        <svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="currentColor" fill-opacity="0.12"/>
+          <path d="M16 6l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10v-6l8-4z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+          <path d="M12.5 16l2.4 2.4 4.8-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div>
+          <h1>NetBird 更新台</h1>
+          <p class="muted">Zero-Agent 控制中心与客户端升级控制台</p>
+        </div>
+      </div>
+      <form id="login-form" class="stack-md" novalidate>
+        <div class="field">
+          <label for="login-password">管理密码</label>
+          <span id="login-pw-hint" class="hint">请输入 compose 中配置的 NB_COM_PASSWORD</span>
+          <input
+            id="login-password"
+            name="password"
+            type="password"
+            required
+            autocomplete="current-password"
+            aria-describedby="login-pw-hint"
+            data-error="login-pw-error"
+            placeholder="输入密码"
+          >
+          <div id="login-pw-error" class="error-msg">
+            <span role="img" aria-label="错误">⚠</span> 请输入管理密码。
+          </div>
+        </div>
+        <div id="login-server-error" class="inline-alert inline-alert-danger" hidden></div>
+        <button type="submit" class="btn btn-primary btn-block" id="login-submit">登录控制台</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- 主控制台视图 -->
+  <div id="app-view" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-row">
+          <svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="8" fill="currentColor" fill-opacity="0.14"/>
+            <path d="M16 6l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10v-6l8-4z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+            <path d="M12.5 16l2.4 2.4 4.8-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div>
+            <h1 class="app-title">NetBird 更新台</h1>
+            <div class="upstream-strip" id="upstream-strip">
+              <a class="badge-link" id="rel-netbird" href="https://github.com/netbirdio/netbird/releases" target="_blank" rel="noopener noreferrer">
+                NetBird: <strong id="rel-netbird-ver">—</strong>
+              </a>
+              <a class="badge-link" id="rel-dashboard" href="https://github.com/netbirdio/dashboard/releases" target="_blank" rel="noopener noreferrer">
+                Dashboard: <strong id="rel-dashboard-ver">—</strong>
+              </a>
+              <span class="muted small" id="upstream-time"></span>
+            </div>
+          </div>
+        </div>
+
+        <nav class="topbar-actions" aria-label="全局操作">
+          <button type="button" class="btn btn-ghost" id="btn-refresh">刷新检测</button>
+          <button type="button" class="btn btn-ghost" id="btn-keys">SSH 密钥</button>
+          <button type="button" class="btn btn-ghost" id="btn-add-node">添加节点</button>
+          <button type="button" class="btn btn-primary" id="btn-upgrade-all">一键编排升级</button>
+          <button type="button" class="btn btn-ghost" id="btn-logout" hidden>退出</button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- 概览统计 -->
+      <section class="summary-grid" aria-label="状态概览">
+        <div class="stat-card">
+          <span class="stat-label">控制中心</span>
+          <strong class="stat-value" id="stat-control">—</strong>
+          <span class="stat-sub" id="stat-control-sub">等待探测</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">纳管客户端</span>
+          <strong class="stat-value" id="stat-clients">—</strong>
+          <span class="stat-sub" id="stat-clients-sub">等待探测</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">可更新项</span>
+          <strong class="stat-value" id="stat-updates">—</strong>
+          <span class="stat-sub" id="stat-updates-sub">对比官方最新源</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">当前任务</span>
+          <strong class="stat-value" id="stat-job">空闲</strong>
+          <span class="stat-sub" id="stat-job-sub">就绪</span>
+        </div>
+      </section>
+
+      <!-- 控制中心区块 -->
+      <section class="section" aria-labelledby="sec-control-title">
+        <div class="section-head">
+          <div>
+            <h2 id="sec-control-title">控制中心</h2>
+            <p class="muted small">传统 4 容器架构 · 防版本撕裂校验 · 仅变更时备份并自动清理过期归档</p>
+          </div>
+        </div>
+        <div id="control-nodes-root" class="control-list">
+          <div class="empty-card muted">正在加载控制中心节点...</div>
+        </div>
+      </section>
+
+      <!-- 客户端节点表格 -->
+      <section class="section" aria-labelledby="sec-clients-title">
+        <div class="section-head">
+          <div>
+            <h2 id="sec-clients-title">客户端节点</h2>
+            <p class="muted small">国内节点由控制器拉取官方 .deb 校验后离线推送（免装代理）；海外节点走单源 APT 直连</p>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-upgrade-all-clients">升级全部客户端</button>
+          </div>
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="clients-caption" class="table-wrapper card">
+          <table class="clients-table">
+            <caption id="clients-caption" class="visually-hidden">纳管的 NetBird Linux 客户端节点列表</caption>
+            <thead>
+              <tr>
+                <th scope="col">节点</th>
+                <th scope="col">地址</th>
+                <th scope="col">架构 / 系统</th>
+                <th scope="col">下载模式</th>
+                <th scope="col">当前版本</th>
+                <th scope="col">官方最新</th>
+                <th scope="col">状态</th>
+                <th scope="col">操作</th>
+              </tr>
+            </thead>
+            <tbody id="clients-tbody">
+              <tr><td colspan="8" class="table-empty muted">正在加载客户端节点...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 实时日志与任务历史 -->
+      <section class="logs-grid" aria-label="执行日志与任务历史">
+        <div class="card terminal-card">
+          <div class="card-header">
+            <div class="terminal-title-row">
+              <h2>执行日志</h2>
+              <span id="log-status-pill" class="pill pill-neutral">空闲</span>
+              <span id="log-job-title" class="muted small"></span>
+            </div>
+            <div class="header-actions">
+              <label class="inline-check small">
+                <input type="checkbox" id="log-autoscroll" checked> 自动滚动
+              </label>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-copy-log">复制</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-clear-log">清屏</button>
+            </div>
+          </div>
+          <pre id="log-output" class="terminal-body" tabindex="0">暂无任务输出。点击任意升级、回滚或一键编排按钮即可实时查看流式日志。</pre>
+        </div>
+
+        <aside class="card history-card" aria-labelledby="sec-history-title">
+          <div class="card-header">
+            <h2 id="sec-history-title">任务历史</h2>
+            <button type="button" class="btn btn-sm btn-ghost" id="btn-refresh-jobs">刷新</button>
+          </div>
+          <ul id="jobs-list" class="jobs-list">
+            <li class="muted small history-empty">暂无历史任务</li>
+          </ul>
+        </aside>
+      </section>
+    </main>
+  </div>
+
+  <!-- 添加 / 编辑节点弹窗 -->
+  <dialog id="node-dialog" closedby="any" aria-labelledby="node-dialog-title">
+    <div class="dialog-panel dialog-wide">
+      <div class="dialog-header">
+        <h1 id="node-dialog-title">添加节点</h1>
+        <button type="button" class="btn btn-sm btn-ghost" data-close-dialog="node-dialog" aria-label="关闭弹窗">关闭</button>
+      </div>
+      <form id="node-form" class="stack-md" novalidate>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="n-id">节点 ID</label>
+            <span id="n-id-hint" class="hint">仅允许字母、数字、_ 和 -（例如 home-nas）</span>
+            <input id="n-id" name="id" type="text" required pattern="[a-zA-Z0-9_-]{1,40}" maxlength="40" aria-describedby="n-id-hint" data-error="n-id-error" placeholder="node-1" autofocus>
+            <div id="n-id-error" class="error-msg"><span role="img" aria-label="错误">⚠</span> 请输入有效的节点 ID（1-40 位字母、数字、_ 或 -）。</div>
+          </div>
+          <div class="field">
+            <label for="n-name">显示名称</label>
+            <span id="n-name-hint" class="hint">界面上展示的易读名称</span>
+            <input id="n-name" name="name" type="text" required maxlength="80" aria-describedby="n-name-hint" data-error="n-name-error" placeholder="生产节点 1">
+            <div id="n-name-error" class="error-msg"><span role="img" aria-label="错误">⚠</span> 请输入节点显示名称。</div>
+          </div>
+        </div>
+
+        <fieldset class="fieldset">
+          <legend>SSH 连接</legend>
+          <div class="form-grid-3">
+            <div class="field">
+              <label for="n-host">主机 IP / 域名</label>
+              <span id="n-host-hint" class="hint">建议优先使用公网或非 NetBird 带外地址</span>
+              <input id="n-host" name="host" type="text" required maxlength="253" aria-describedby="n-host-hint" data-error="n-host-error" placeholder="127.0.0.1">
+              <div id="n-host-error" class="error-msg"><span role="img" aria-label="错误">⚠</span> 请输入主机地址。</div>
+            </div>
+            <div class="field">
+              <label for="n-port">端口</label>
+              <span id="n-port-hint" class="hint">默认 22</span>
+              <input id="n-port" name="port" type="number" required min="1" max="65535" value="22" aria-describedby="n-port-hint" data-error="n-port-error">
+              <div id="n-port-error" class="error-msg"><span role="img" aria-label="错误">⚠</span> 端口范围 1–65535。</div>
+            </div>
+            <div class="field">
+              <label for="n-user">用户名</label>
+              <span id="n-user-hint" class="hint">如 root / ubuntu</span>
+              <input id="n-user" name="user" type="text" required pattern="[a-zA-Z0-9._-]{1,32}" value="root" aria-describedby="n-user-hint" data-error="n-user-error">
+              <div id="n-user-error" class="error-msg"><span role="img" aria-label="错误">⚠</span> 用户名格式无效。</div>
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="n-key">SSH 私钥</label>
+              <span id="n-key-hint" class="hint">选择 /data/keys 下已托管的密钥</span>
+              <select id="n-key" name="key_name" required aria-describedby="n-key-hint" data-error="n-key-error"></select>
+              <div id="n-key-error" class="error-msg"><span role="img" aria-label="错误">⚠</span> 请选择 SSH 私钥。</div>
+            </div>
+            <div class="field field-checkbox-align">
+              <label class="inline-check">
+                <input id="n-sudo" name="sudo" type="checkbox">
+                非 root 用户使用免密 <code>sudo -n</code>
+              </label>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="fieldset">
+          <legend>节点角色</legend>
+          <div class="role-row">
+            <label class="inline-check">
+              <input id="n-role-control" type="checkbox"> 控制中心（4 容器 Docker Compose）
+            </label>
+            <label class="inline-check">
+              <input id="n-role-client" type="checkbox" checked> NetBird 客户端（Linux）
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="fieldset" id="fs-control" hidden>
+          <legend>控制中心参数</legend>
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="n-compose-dir">Compose 目录</label>
+              <input id="n-compose-dir" type="text" value="/opt/netbird">
+            </div>
+            <div class="field">
+              <label for="n-stack-name">Stack 项目名</label>
+              <input id="n-stack-name" type="text" value="netbird">
+            </div>
+            <div class="field">
+              <label for="n-data-dir">Management 数据目录</label>
+              <input id="n-data-dir" type="text" value="/opt/netbird/management">
+            </div>
+            <div class="field">
+              <label for="n-backup-dir">备份归档目录</label>
+              <input id="n-backup-dir" type="text" value="/opt/netbird/backups">
+            </div>
+            <div class="field">
+              <label for="n-backup-keep">保留备份份数</label>
+              <input id="n-backup-keep" type="number" min="1" max="100" value="7">
+            </div>
+            <div class="field">
+              <label for="n-platform">目标镜像架构</label>
+              <select id="n-platform">
+                <option value="linux/amd64">linux/amd64</option>
+                <option value="linux/arm64">linux/arm64</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="n-image-mode">镜像更新方式</label>
+              <select id="n-image-mode">
+                <option value="controller_push">控制器直拉官方 + SSH 流式推送（推荐）</option>
+                <option value="registry_proxy">自建 Registry 反代（如 hubproxy）</option>
+              </select>
+            </div>
+            <div class="field" id="wrap-registry-proxy" hidden>
+              <label for="n-registry-proxy">Registry 反代地址</label>
+              <span id="n-proxy-hint" class="hint">如 127.0.0.1:5000 或 hub.example.com</span>
+              <input id="n-registry-proxy" type="text" aria-describedby="n-proxy-hint" placeholder="hub.example.com">
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="fieldset" id="fs-client">
+          <legend>客户端参数</legend>
+          <div class="form-grid-3">
+            <div class="field">
+              <label for="n-download-mode">下载方式</label>
+              <select id="n-download-mode">
+                <option value="relay_push">离线推送（国内机免代理，推荐）</option>
+                <option value="direct">直连官方源（海外机）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="n-install-mode">安装模式</label>
+              <select id="n-install-mode">
+                <option value="auto">自动检测（优先 .deb / APT）</option>
+                <option value="apt">强制 APT / .deb</option>
+                <option value="script">强制二进制包 / install.sh</option>
+              </select>
+            </div>
+            <div class="field field-checkbox-align">
+              <label class="inline-check">
+                <input id="n-detach" type="checkbox" checked>
+                脱离 SSH 后台执行（防断网）
+              </label>
+            </div>
+          </div>
+        </fieldset>
+
+        <div class="field">
+          <label for="n-note">备注</label>
+          <input id="n-note" type="text" maxlength="240" placeholder="可选备注">
+        </div>
+
+        <div id="node-form-error" class="inline-alert inline-alert-danger" hidden></div>
+
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-ghost" data-close-dialog="node-dialog">取消</button>
+          <button type="submit" class="btn btn-primary" id="node-save-btn">保存节点</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- SSH 密钥管理弹窗 -->
+  <dialog id="keys-dialog" closedby="any" aria-labelledby="keys-dialog-title">
+    <div class="dialog-panel dialog-wide">
+      <div class="dialog-header">
+        <h1 id="keys-dialog-title">SSH 密钥管理</h1>
+        <button type="button" class="btn btn-sm btn-ghost" data-close-dialog="keys-dialog" aria-label="关闭弹窗">关闭</button>
+      </div>
+      <div class="stack-lg">
+        <div id="keys-list-root" class="stack-sm"></div>
+
+        <div class="divider"></div>
+
+        <div class="form-grid-2">
+          <form id="key-gen-form" class="card-sub stack-sm" novalidate>
+            <h3>生成 Ed25519 密钥对</h3>
+            <div class="field">
+              <label for="kg-name">密钥名称</label>
+              <input id="kg-name" type="text" required pattern="[a-zA-Z0-9._-]{1,64}" placeholder="nbtool-home">
+            </div>
+            <div class="field">
+              <label for="kg-comment">备注</label>
+              <input id="kg-comment" type="text" maxlength="80" value="nbtool">
+            </div>
+            <button type="submit" class="btn btn-secondary">生成密钥</button>
+          </form>
+
+          <form id="key-import-form" class="card-sub stack-sm" novalidate>
+            <h3>导入已有私钥</h3>
+            <div class="field">
+              <label for="ki-name">密钥名称</label>
+              <input id="ki-name" type="text" required pattern="[a-zA-Z0-9._-]{1,64}" placeholder="my-vps-key">
+            </div>
+            <div class="field">
+              <label for="ki-content">私钥内容（OpenSSH / PEM）</label>
+              <textarea id="ki-content" rows="4" required placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+            </div>
+            <button type="submit" class="btn btn-secondary">校验并导入</button>
+          </form>
+        </div>
+        <div id="keys-error" class="inline-alert inline-alert-danger" hidden></div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 控制中心回滚弹窗 -->
+  <dialog id="rollback-dialog" closedby="any" aria-labelledby="rollback-dialog-title">
+    <div class="dialog-panel">
+      <div class="dialog-header">
+        <h1 id="rollback-dialog-title">回滚控制中心</h1>
+        <button type="button" class="btn btn-sm btn-ghost" data-close-dialog="rollback-dialog" aria-label="关闭弹窗">关闭</button>
+      </div>
+      <form id="rollback-form" class="stack-md" novalidate>
+        <p class="muted small" id="rb-desc"></p>
+        <div class="field">
+          <label for="rb-ts">选择历史备份</label>
+          <select id="rb-ts" required></select>
+        </div>
+        <label class="inline-check">
+          <input id="rb-restore-data" type="checkbox">
+          同时还原对应的 <code>netbird-data-*.tar.gz</code> 数据目录（会先备份当前数据）
+        </label>
+        <div class="inline-alert inline-alert-warn small" id="rb-data-warn" hidden>
+          还原数据会覆盖回滚点之后新增的设备与配置，仅在升级导致数据库结构不兼容时勾选。
+        </div>
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-ghost" data-close-dialog="rollback-dialog" autofocus>取消</button>
+          <button type="submit" class="btn btn-danger">执行回滚</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- 客户端指定版本 / 回滚弹窗 -->
+  <dialog id="client-ver-dialog" closedby="any" aria-labelledby="client-ver-dialog-title">
+    <div class="dialog-panel">
+      <div class="dialog-header">
+        <h1 id="client-ver-dialog-title">客户端指定版本 / 回滚</h1>
+        <button type="button" class="btn btn-sm btn-ghost" data-close-dialog="client-ver-dialog" aria-label="关闭弹窗">关闭</button>
+      </div>
+      <form id="client-ver-form" class="stack-md" novalidate>
+        <p class="muted small" id="cv-desc"></p>
+        <div class="field">
+          <label for="cv-select">从官方源选择版本</label>
+          <select id="cv-select"></select>
+        </div>
+        <div class="field">
+          <label for="cv-custom">或手动输入版本号（优先）</label>
+          <span id="cv-custom-hint" class="hint">如 0.85.2，留空则使用上方下拉选择</span>
+          <input id="cv-custom" type="text" pattern="[0-9][a-zA-Z0-9.+~_-]{0,40}" aria-describedby="cv-custom-hint" placeholder="留空则采用下拉选项">
+        </div>
+        <label class="inline-check">
+          <input id="cv-force" type="checkbox"> 强制重装（即使版本一致）
+        </label>
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-ghost" data-close-dialog="client-ver-dialog" autofocus>取消</button>
+          <button type="submit" class="btn btn-primary">执行切换</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- 通用确认弹窗 -->
+  <dialog id="confirm-dialog" closedby="any" aria-labelledby="confirm-title">
+    <div class="dialog-panel">
+      <div class="dialog-header">
+        <h1 id="confirm-title">确认操作</h1>
+      </div>
+      <p id="confirm-message" class="muted"></p>
+      <form method="dialog" class="dialog-footer">
+        <button type="submit" value="cancel" class="btn btn-ghost" autofocus>取消</button>
+        <button type="submit" value="ok" id="confirm-ok-btn" class="btn btn-primary">确认</button>
+      </form>
+    </div>
+  </dialog>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

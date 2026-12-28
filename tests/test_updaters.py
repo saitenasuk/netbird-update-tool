@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from app.config import Settings
+from app.models import NodeConfig
+from app.ssh import SSHResult
+from app.updater_client import _choose_install_mode, build_client_install_script
+from app.updater_control import (
+    _upgrade_controller_push,
+    build_backup_and_prune_script,
+    check_core_version_skew,
+)
+from app.upstream import OfficialImageInfo
+
+
+def test_check_core_version_skew() -> None:
+    ok, msg = check_core_version_skew(
+        target_versions={"management": "0.86.1", "signal": "0.86.1", "relay": "0.86.1", "dashboard": "v2.105.0"},
+        current_versions={"management": "0.86.0", "signal": "0.86.0", "relay": "0.86.0"},
+        selected_services=["management", "signal", "relay", "dashboard"],
+    )
+    assert ok is True
+    assert msg == ""
+
+    ok, msg = check_core_version_skew(
+        target_versions={"management": "0.86.1", "signal": "0.86.0", "relay": "0.86.1"},
+        current_versions={"management": "0.86.0", "signal": "0.86.0", "relay": "0.86.0"},
+        selected_services=["management", "signal", "relay"],
+    )
+    assert ok is False
+    assert "防撕裂" in msg
+
+    # Partial update of management only against older signal should trigger skew guard
+    ok, msg = check_core_version_skew(
+        target_versions={"management": "0.86.1"},
+        current_versions={"management": "0.86.0", "signal": "0.86.0", "relay": "0.86.0"},
+        selected_services=["management"],
+    )
+    assert ok is False
+
+
+def test_backup_and_prune_script_contains_retention() -> None:
+    script = build_backup_and_prune_script(
+        "/opt/netbird/management",
+        "/opt/netbird/backups",
+        7,
+        "20261228-190000",
+        ["management", "relay"],
+    )
+    assert "netbird-data-20261228-190000.tar.gz" in script
+    assert "tail -n +8" in script
+    assert "backup-20261228-190000" in script
+    assert "netbirdio/$svc:$old_tag" in script
+
+
+def test_choose_install_mode() -> None:
+    assert _choose_install_mode("relay_push", "auto", has_apt=True, has_dpkg=True) == "deb_file"
+    assert _choose_install_mode("relay_push", "auto", has_apt=False, has_dpkg=False) == "tarball_file"
+    assert _choose_install_mode("direct", "auto", has_apt=True, has_dpkg=True) == "apt_direct"
+    assert _choose_install_mode("direct", "auto", has_apt=False, has_dpkg=False) == "install_script"
+
+
+def test_build_client_install_script_modes() -> None:
+    deb_sh = build_client_install_script(
+        job_id="j1",
+        mode="deb_file",
+        target_version="0.86.1",
+        log_file="/tmp/nbtool-job-j1.log",
+        rc_file="/tmp/nbtool-job-j1.rc",
+        pkg_path="/tmp/nbtool-j1.deb",
+    )
+    assert "dpkg -i --force-confold /tmp/nbtool-j1.deb" in deb_sh
+    assert "systemctl start netbird || true" in deb_sh
+    assert "daemonVersion" in deb_sh
+
+    apt_sh = build_client_install_script(
+        job_id="j2",
+        mode="apt_direct",
+        target_version="0.86.1",
+        log_file="/tmp/nbtool-job-j2.log",
+        rc_file="/tmp/nbtool-job-j2.rc",
+        netbird_source="/etc/apt/sources.list.d/netbird.list",
+    )
+    assert "Dir::Etc::sourcelist=/etc/apt/sources.list.d/netbird.list" in apt_sh
+    assert "--allow-downgrades" in apt_sh
+    assert "netbird=0.86.1" in apt_sh
+
+
+@pytest.mark.asyncio
+async def test_upgrade_controller_push_uses_docker_load_and_cleans_temp_tag(tmp_path: Path) -> None:
+    cfg = Settings(bind="127.0.0.1", port=8770, password="", data_dir=tmp_path, github_token="")
+    node = NodeConfig(
+        id="nb-console",
+        name="控制中心示例",
+        ssh={"host": "127.0.0.1", "port": 22, "user": "root", "key_name": "nbtool-ed25519"},
+        roles=["control_center"],
+    )
+
+    remote_cmds: list[str] = []
+    stream_cmds: list[str] = []
+
+    class FakeSSH:
+        async def run_command(self, ssh_cfg, cmd, *, stdin_bytes=None, timeout=60, on_line=None, check=False):
+            script = stdin_bytes.decode("utf-8") if stdin_bytes else cmd
+            remote_cmds.append(script)
+            return SSHResult(0, "", "")
+
+        async def stream_file_to_command(self, ssh_cfg, local_path: Path, remote_cmd: str, *, timeout=600, on_progress=None):
+            stream_cmds.append(remote_cmd)
+            assert local_path.exists()
+            assert local_path.suffix == ".tar"
+            return SSHResult(0, "Loaded image: index.docker.io/netbirdio/management:i-was-a-digest\n", "")
+
+    class FakeUpstream:
+        async def inspect_official_image(self, service: str, platform: str):
+            return OfficialImageInfo(
+                service=service,
+                platform=platform,
+                manifest_digest=f"sha256:manifest-{service}",
+                config_digest=f"sha256:cfg-{service}-1234567890",
+                version="0.86.1",
+                created="2026-12-28T00:00:00Z",
+            )
+
+        async def pull_official_image_tar(self, service: str, manifest_digest: str, dest_tar_path: Path, *, timeout=600):
+            dest_tar_path.parent.mkdir(parents=True, exist_ok=True)
+            dest_tar_path.write_bytes(b"tar" * 1000)
+            return dest_tar_path.stat().st_size
+
+    current_svcs = {
+        "management": {
+            "service": "management",
+            "image_id": "sha256:old-mgmt",
+            "container_image_id": "sha256:old-mgmt",
+            "container_state": "running",
+            "container_version": "0.86.0",
+            "image_version": "0.86.0",
+        },
+        "signal": {
+            "service": "signal",
+            "image_id": "sha256:cfg-signal-1234567890",
+            "container_image_id": "sha256:cfg-signal-1234567890",
+            "container_state": "running",
+            "container_version": "0.86.1",
+            "image_version": "0.86.1",
+        },
+        "relay": {
+            "service": "relay",
+            "image_id": "sha256:cfg-relay-1234567890",
+            "container_image_id": "sha256:cfg-relay-1234567890",
+            "container_state": "running",
+            "container_version": "0.86.1",
+            "image_version": "0.86.1",
+        },
+        "dashboard": {
+            "service": "dashboard",
+            "image_id": "sha256:cfg-dashboard-1234567890",
+            "container_image_id": "sha256:cfg-dashboard-1234567890",
+            "container_state": "running",
+            "container_version": "v2.104.0",
+            "image_version": "v2.104.0",
+        },
+    }
+    current_versions = {k: v["container_version"] for k, v in current_svcs.items()}
+    logs: list[str] = []
+
+    async def log(msg: str) -> None:
+        logs.append(msg)
+
+    with patch("app.updater_control._compose_up_and_verify", new=AsyncMock(return_value=current_svcs)):
+        res = await _upgrade_controller_push(
+            cfg,
+            FakeSSH(),
+            FakeUpstream(),
+            node,
+            ["management"],
+            current_svcs,
+            current_versions,
+            "20261228-193500",
+            False,
+            False,
+            log,
+        )
+
+    assert res["updated"] == ["management"]
+    assert stream_cmds == ["docker load"]
+    assert all("zstd" not in c for c in stream_cmds)
+    assert any("docker tag sha256:cfg-management-1234567890 netbirdio/management:latest" in c for c in remote_cmds)
+    assert any("docker rmi netbirdio/management:i-was-a-digest" in c for c in remote_cmds)
+    assert list(cfg.cache_images_dir.glob("*.tar")) == []
