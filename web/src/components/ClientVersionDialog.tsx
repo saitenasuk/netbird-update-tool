@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   Dialog,
   DialogBody,
@@ -19,8 +19,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { api } from "@/lib/api";
+import { pickClientVersions } from "@/lib/fleet";
 import type { AptPackageEntry, JobMeta, NodeConfig } from "@/types/api";
-import { fmtVer, formatBytes } from "@/lib/utils";
+import { fmtVer, formatBytes, normVer } from "@/lib/utils";
 import { toast } from "sonner";
 
 interface ClientVersionDialogProps {
@@ -52,13 +53,19 @@ export function ClientVersionDialog({
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  const curNorm = normVer(currentVersion);
+  const visibleVersions = useMemo(
+    () => pickClientVersions(versions, currentVersion, 7, preselectVer),
+    [versions, currentVersion, preselectVer]
+  );
+
   useEffect(() => {
     if (!open) return;
     setError("");
     setCustomVer("");
     setForce(defaultForce);
-    setSelectedVer(preselectVer || versions[0]?.version || "");
-  }, [open, preselectVer, defaultForce, versions]);
+    setSelectedVer(preselectVer || visibleVersions[0]?.version || "");
+  }, [open, preselectVer, defaultForce, visibleVersions]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -101,18 +108,24 @@ export function ClientVersionDialog({
         <form onSubmit={handleSubmit} className="flex flex-col">
           <DialogBody className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
-              <FieldLabel htmlFor="cv-select">官方 APT 稳定版列表</FieldLabel>
-              {versions.length > 0 ? (
+              <FieldLabel htmlFor="cv-select" hint="最近 7 个可选版本，其他版本可手动输入">
+                官方 APT 稳定版列表
+              </FieldLabel>
+              {visibleVersions.length > 0 ? (
                 <Select value={selectedVer} onValueChange={setSelectedVer}>
                   <SelectTrigger id="cv-select">
                     <SelectValue placeholder="选择目标版本" />
                   </SelectTrigger>
                   <SelectContent>
-                    {versions.map((item) => (
-                      <SelectItem key={item.version} value={item.version}>
-                        {fmtVer(item.version)} ({formatBytes(item.size)})
-                      </SelectItem>
-                    ))}
+                    {visibleVersions.map((item) => {
+                      const isCurrent = Boolean(curNorm && normVer(item.version) === curNorm);
+                      return (
+                        <SelectItem key={item.version} value={item.version}>
+                          {fmtVer(item.version)} ({formatBytes(item.size)})
+                          {isCurrent ? "（当前）" : ""}
+                        </SelectItem>
+                      );
+                    })}
                   </SelectContent>
                 </Select>
               ) : (

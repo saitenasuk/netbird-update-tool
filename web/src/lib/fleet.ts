@@ -1,5 +1,6 @@
 import {
   ALL_CONTROL_SERVICES,
+  type AptPackageEntry,
   type JobMeta,
   type NodeConfig,
   type NodeProbeResult,
@@ -173,4 +174,29 @@ export function analyzeFleet(
     totalUpdates: controlUpdates + clientUpdates,
     runningJob,
   };
+}
+
+export function pickClientVersions(
+  versions: AptPackageEntry[],
+  currentVersion?: string | null,
+  maxOtherCount = 7,
+  includeVersion?: string | null
+): AptPackageEntry[] {
+  const curNorm = normVer(currentVersion);
+  const incNorm = normVer(includeVersion);
+  const out: AptPackageEntry[] = [];
+  let otherCount = 0;
+
+  for (const item of versions) {
+    const n = normVer(item.version);
+    const isCurrent = Boolean(curNorm && n === curNorm);
+    const isForced = Boolean(incNorm && n === incNorm);
+    if (isCurrent || isForced) {
+      out.push(item);
+    } else if (otherCount < maxOtherCount) {
+      out.push(item);
+      otherCount++;
+    }
+  }
+  return out;
 }

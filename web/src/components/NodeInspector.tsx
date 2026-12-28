@@ -24,7 +24,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { HostAnalysis } from "@/lib/fleet";
+import { pickClientVersions, type HostAnalysis } from "@/lib/fleet";
 import {
   ALL_CONTROL_SERVICES,
   type ControlSelection,
@@ -783,6 +783,7 @@ function ClientVersionsSection({
   const arch = info.wrap?.client?.arch || "amd64";
   const versions = upstream?.apt?.[arch]?.versions || [];
   const curNorm = normVer(info.wrap?.client?.cli_version);
+  const visibleVersions = pickClientVersions(versions, info.wrap?.client?.cli_version, 7);
 
   return (
     <section className="overflow-hidden rounded-xl border border-border bg-surface">
@@ -792,41 +793,48 @@ function ClientVersionsSection({
           手动输入版本
         </Button>
       </div>
-      {versions.length === 0 ? (
+      {visibleVersions.length === 0 ? (
         <div className="px-4 py-8 text-center text-[13px] text-text-muted">
           暂未获取到 {arch} 官方 APT 版本列表，可使用右上角手动指定版本号。
         </div>
       ) : (
-        <div className="divide-y divide-border-subtle">
-          {versions.slice(0, 12).map((item) => {
-            const isCurrent = Boolean(curNorm && normVer(item.version) === curNorm);
-            return (
-              <div
-                key={item.version}
-                className="flex items-center justify-between gap-3 px-4 py-2.5"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-semibold text-text tabular">
-                      {fmtVer(item.version)}
-                    </span>
-                    {isCurrent && <Badge variant="ok">当前安装</Badge>}
-                  </div>
-                  <div className="text-[12px] text-text-muted tabular">
-                    {arch} · {formatBytes(item.size)}
-                  </div>
-                </div>
-                <Button
-                  variant={isCurrent ? "ghost" : "outline"}
-                  size="sm"
-                  onClick={() => onSelectVersion(item.version, isCurrent)}
+        <>
+          <div className="divide-y divide-border-subtle">
+            {visibleVersions.map((item) => {
+              const isCurrent = Boolean(curNorm && normVer(item.version) === curNorm);
+              return (
+                <div
+                  key={item.version}
+                  className="flex items-center justify-between gap-3 px-4 py-2.5"
                 >
-                  {isCurrent ? "重装" : "切换至此"}
-                </Button>
-              </div>
-            );
-          })}
-        </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[13px] font-semibold text-text tabular">
+                        {fmtVer(item.version)}
+                      </span>
+                      {isCurrent && <Badge variant="ok">当前安装</Badge>}
+                    </div>
+                    <div className="text-[12px] text-text-muted tabular">
+                      {arch} · {formatBytes(item.size)}
+                    </div>
+                  </div>
+                  <Button
+                    variant={isCurrent ? "ghost" : "outline"}
+                    size="sm"
+                    onClick={() => onSelectVersion(item.version, isCurrent)}
+                  >
+                    {isCurrent ? "重装" : "切换至此"}
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+          {versions.length > visibleVersions.length && (
+            <div className="border-t border-border-subtle bg-surface-sub px-4 py-2 text-[12px] text-text-muted">
+              仅展示最近 7 个历史版本（除当前版本），如需其他版本可点击右上角「手动输入版本」。
+            </div>
+          )}
+        </>
       )}
     </section>
   );

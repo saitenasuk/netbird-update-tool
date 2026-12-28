@@ -1,4 +1,5 @@
 import {
+  ArrowUpCircle,
   ExternalLink,
   KeyRound,
   Loader2,
@@ -218,11 +219,18 @@ export function TopBar({
           onClick={onUpgradeAll}
           className="hidden sm:inline-flex"
         >
-          {runningJob
-            ? "升级中…"
-            : fleet.totalUpdates > 0
-            ? `一键升级 (${fleet.totalUpdates})`
-            : "一键升级"}
+          {runningJob ? (
+            <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" />
+          ) : (
+            <ArrowUpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+          <span>
+            {runningJob
+              ? "升级中…"
+              : fleet.totalUpdates > 0
+              ? `一键升级 (${fleet.totalUpdates})`
+              : "一键升级"}
+          </span>
         </Button>
 
         <Tooltip>
